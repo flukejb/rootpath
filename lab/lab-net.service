@@ -1,0 +1,13 @@
+[Unit]
+Description=Practice network
+DefaultDependencies=no
+After=local-fs.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lab-net-up
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Web server on the outside machine (web.lab, 10.20.0.1)
+Requires=lab-net.service
+After=lab-net.service
+
+[Service]
+NetworkNamespacePath=/run/netns/outside
+WorkingDirectory=/opt/lab/web
+ExecStart=/usr/bin/python3 -m http.server 80 --bind 10.20.0.1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

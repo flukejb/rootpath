@@ -1,0 +1,160 @@
+id = "scripting"
+title = "Shell scripting"
+summary = "Turn the commands you repeat into tools you can trust."
+
+[[lessons]]
+id = "variables"
+title = "Variables and exit codes"
+intro = '''
+- `name=value` sets a variable, with **no spaces** around `=`
+- `"$name"` uses it. The quotes keep values with spaces in one piece.
+- `$(command)` is replaced by the command's output
+- `$?` is the exit code of the last command: 0 is success, anything else is failure
+- `export name` passes it on to programs you start
+'''
+[[lessons.exercises]]
+id = "exit-code"
+title = "Success or failure?"
+prompt = "Run `grep root /etc/hostname`, then print its exit code with `echo $?`. What is the code?"
+hints = ["`$?` changes after every command, so print it straight away."]
+answer = "grep -q root /etc/hostname; echo $?"
+solution = "grep root /etc/hostname\necho $?"
+explain = "`grep` returns 1 for \"no match\" and 2 for a real error. `cmd && next` runs `next` only on success, and `cmd || fallback` only on failure."
+
+[[lessons.exercises]]
+id = "command-subst"
+title = "Dated file names"
+prompt = "Create an empty file in your home folder called `backup-` followed by today's date, such as `backup-2026-01-31`. Let `date` supply the date."
+hints = ["`date +%F` prints the date in that format.", "`touch ~/backup-$(date +%F)`"]
+setup = "rm -f $H/backup-*"
+ran = '\$\(\s*date|`\s*date'
+check = "[ -f $H/backup-$(date +%F) ]"
+solution = "touch ~/backup-$(date +%F)"
+explain = "Year-month-day order also sorts correctly by name, which is why logs and backups use it."
+
+[[lessons.exercises]]
+id = "export-var"
+title = "Pass it on"
+prompt = "Set a variable `STAGE` to `qa` so programs you start can see it. Prove it with `bash -c 'echo $STAGE'`."
+hints = ["A plain assignment stays in your shell. `export` shares it.", "`export STAGE=qa`"]
+ran = '''bash -c .*STAGE'''
+check = '''p=$(pgrep -u student -x bash | while read p; do tr '\0' '\n' < /proc/$p/environ | grep -qx STAGE=qa && echo $p; done)
+awk -F'\t' '$1==0 && $4 ~ /export.*STAGE|declare -x.*STAGE|STAGE=.?qa.* bash/ {f=1} END {exit !f}' /var/lib/lab/history'''
+solution = "export STAGE=qa\nbash -c 'echo $STAGE'"
+explain = "Single quotes matter here: they stop *your* shell from expanding `$STAGE` first, so the new one has to do it."
+
+[[lessons]]
+id = "logic"
+title = "Tests and loops"
+intro = '''
+```
+if [[ -f "$file" ]]; then
+  echo "exists"
+else
+  echo "missing"
+fi
+
+for f in *.log; do
+  gzip "$f"
+done
+```
+
+Common tests: `-f` file exists, `-d` folder exists, `-z` empty string, `==` equal text, `-gt` greater number.
+
+Scripts receive arguments as `$1`, `$2` and so on. `"$@"` is all of them and `$#` is how many.
+'''
+[[lessons.exercises]]
+id = "script-args"
+title = "A script with an argument"
+prompt = "Write `~/greet.sh` so that `~/greet.sh Ana` prints exactly `Hello, Ana`. Make it executable."
+hints = ["`$1` is the first argument.", "The file needs two lines: `#!/bin/bash` and `echo \"Hello, $1\"`", "Don't forget `chmod +x ~/greet.sh`"]
+setup = "rm -f $H/greet.sh"
+check = '''[ -x $H/greet.sh ] || { echo "~/greet.sh doesn't exist or isn't executable."; exit 1; }
+o=$(runuser -u student -- $H/greet.sh "Test Name"); [ "$o" = "Hello, Test Name" ] || { echo "Run with 'Test Name' it printed: $o"; exit 1; }'''
+solution = '''printf '#!/bin/bash\necho "Hello, $1"\n' > ~/greet.sh
+chmod +x ~/greet.sh
+~/greet.sh Ana'''
+explain = "The checker ran your script with a different name, to be sure it uses `$1` and isn't just printing Ana."
+
+[[lessons.exercises]]
+id = "script-if"
+title = "Make a decision"
+prompt = '''Write `~/check.sh` that takes a path and:
+
+- prints `file` if it is a regular file
+- prints `dir` if it is a folder
+- otherwise prints `missing` and exits with code **1**
+
+Make it executable.'''
+hints = ["Use `if [[ -f \"$1\" ]]; then ... elif [[ -d \"$1\" ]]; then ... else ... fi`", "`exit 1` ends the script with that code."]
+setup = "rm -f $H/check.sh"
+check = '''s=$H/check.sh; [ -x $s ] || { echo "~/check.sh doesn't exist or isn't executable."; exit 1; }
+[ "$($s /etc/passwd)" = file ] || { echo "/etc/passwd should give: file"; exit 1; }
+[ "$($s /etc)" = dir ] || { echo "/etc should give: dir"; exit 1; }
+o=$($s "/no such"); c=$?; [ "$o" = missing ] && [ $c = 1 ] || { echo "A missing path gave '$o' with exit code $c."; exit 1; }'''
+solution = '''cat > ~/check.sh <<'END'
+#!/bin/bash
+if [[ -f "$1" ]]; then
+  echo file
+elif [[ -d "$1" ]]; then
+  echo dir
+else
+  echo missing
+  exit 1
+fi
+END
+chmod +x ~/check.sh'''
+explain = "Setting the exit code makes your script usable by others: `check.sh /data || alert`."
+
+[[lessons.exercises]]
+id = "loop-rename"
+title = "Rename in bulk"
+prompt = "Rename every `.jpeg` file in `~/photos` to `.jpg`. In a loop, `${f%.jpeg}` is the name with that ending removed."
+hints = ["`for f in ~/photos/*.jpeg; do ... done`", "`for f in ~/photos/*.jpeg; do mv \"$f\" \"${f%.jpeg}.jpg\"; done`"]
+setup = '''rm -rf $H/photos; mkdir $H/photos; cd $H/photos; touch beach.jpeg "blue door.jpeg" cat.jpeg readme.txt; chown -R student: .'''
+check = '''cd $H/photos; [ "$(ls | paste -sd,)" = "beach.jpg,blue door.jpg,cat.jpg,readme.txt" ] || { echo "Now: $(ls | paste -sd,)"; exit 1; }'''
+solution = 'for f in ~/photos/*.jpeg; do mv "$f" "${f%.jpeg}.jpg"; done'
+explain = "One of those names has a space in it. If your loop handled it, your quoting is right."
+
+[[lessons]]
+id = "robust"
+title = "Scripts that fail safely"
+intro = '''
+By default a script carries on after an error. Start serious scripts with:
+
+```
+#!/bin/bash
+set -euo pipefail
+```
+
+- `-e` stops at the first failing command
+- `-u` treats unset variables as errors
+- `-o pipefail` makes a pipeline fail if any stage fails
+
+`shellcheck script.sh` finds most common mistakes for you.
+'''
+[[lessons.exercises]]
+id = "strict-mode"
+title = "Stop at the first error"
+prompt = "`~/release.sh` copies a file that doesn't exist, then still says `released`. Add the strict mode line below the first line, so it stops at the failure."
+hints = ["Add `set -euo pipefail` as line 2.", "`sed -i '1a set -euo pipefail' ~/release.sh`"]
+setup = '''printf '#!/bin/bash\ncp /nonexistent/build.tar /tmp/\necho released\n' > $H/release.sh; chmod 755 $H/release.sh; chown student: $H/release.sh'''
+check = '''grep -q 'cp /nonexistent' $H/release.sh && grep -q 'echo released' $H/release.sh || { echo "Keep the original commands in place."; exit 1; }
+o=$($H/release.sh 2>/dev/null) && exit 1; [ -z "$o" ]'''
+solution = "sed -i '1a set -euo pipefail' ~/release.sh\n~/release.sh"
+any_exit = true
+explain = "Picture `cd \"$DIR\"` failing, followed by `rm -rf *`. Strict mode is what stands between those two lines."
+
+[[lessons.exercises]]
+id = "shellcheck"
+title = "Let a tool review it"
+prompt = "Run `shellcheck ~/cleanup.sh`, then fix the script until shellcheck reports nothing."
+hints = ["It complains that a variable isn't quoted.", "The fixed line is `rm -f \"$target\"/*.tmp`"]
+setup = '''printf '#!/bin/bash\ntarget="$1"\nrm -f $target/*.tmp\n' > $H/cleanup.sh; chmod 755 $H/cleanup.sh; chown student: $H/cleanup.sh'''
+ran = '^shellcheck'
+any_exit = true
+check = '''grep -q 'rm -f' $H/cleanup.sh || { echo "The script still has to do its job."; exit 1; }; shellcheck $H/cleanup.sh >/dev/null || { echo "shellcheck still has complaints."; exit 1; }'''
+solution = '''shellcheck ~/cleanup.sh
+sed -i 's|rm -f $target/|rm -f "$target"/|' ~/cleanup.sh
+shellcheck ~/cleanup.sh'''
+explain = "Each warning has a code such as SC2086, and a wiki page explaining it. Reading those pages is one of the best ways to learn bash."

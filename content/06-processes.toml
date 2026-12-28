@@ -1,0 +1,115 @@
+id = "processes"
+title = "Processes"
+summary = "See what is running, control it, and stop it when it misbehaves."
+
+[[lessons]]
+id = "seeing"
+title = "Seeing processes"
+intro = '''
+A **process** is a running program. Each has a number (its **PID**), a parent and an owner.
+
+- `ps aux` lists every process
+- `pgrep -a NAME` finds processes by name
+- `top` and `htop` update live, and quit with `q`
+- `pstree -p` shows who started whom
+'''
+[[lessons.exercises]]
+id = "pid-one"
+title = "The first process"
+prompt = "PID 1 is started by the kernel, and everything else descends from it. What is the **name** of the program running as PID 1? Try `ps -p 1 -o comm`."
+hints = ["`ps -p 1` works too. Look under CMD."]
+answer = "cat /proc/1/comm; echo init"
+solution = "ps -p 1 -o comm"
+explain = "On most distributions PID 1 is systemd. If it ever exits, the kernel panics."
+
+[[lessons.exercises]]
+id = "pgrep-find"
+title = "Find a process"
+prompt = "A program called `metrics-agent` is running. What is its PID?"
+hints = ["`pgrep metrics-agent`, or `ps aux | grep metrics`."]
+setup = '''pgrep -x metrics-agent >/dev/null || systemd-run -q --expand-environment=no --unit=metrics-$RANDOM --uid=student perl -e '$0="metrics-agent"; sleep 100000 while 1'; sleep 0.4'''
+answer = "pgrep -o -x metrics-agent"
+solution = "pgrep -a metrics-agent"
+explain = "With `ps aux | grep NAME` you often find the `grep` itself in the list. `pgrep` doesn't have that problem."
+
+[[lessons.exercises]]
+id = "proc-files"
+title = "Look inside a process"
+prompt = "The kernel shows each process as a folder in `/proc`. For your own shell, whose PID is in `$$`, print the `status` file."
+hints = ["The path is `/proc/PID/status`.", "`cat /proc/$$/status`"]
+ran = '(cat|less|head|grep|more)\s.*/proc/(\$\$|\$BASHPID|\d+|self)/status'
+solution = "cat /proc/$$/status"
+explain = "`ps` and `top` get everything from these files. `/proc/PID/fd` lists open files, and `/proc/PID/environ` holds the environment."
+
+[[lessons]]
+id = "signals"
+title = "Signals"
+intro = '''
+You control processes by sending **signals**:
+
+- `TERM` (15) politely asks it to stop. This is what `kill PID` sends.
+- `KILL` (9) makes the kernel remove it at once, with no cleanup
+- `HUP` (1) asks many services to reload their config
+- `INT` (2) is what Ctrl+C sends
+
+Always try `TERM` first.
+'''
+[[lessons.exercises]]
+id = "kill-term"
+title = "Stop a process politely"
+prompt = "A process called `leaky-app` is using memory it shouldn't. Find it and stop it with a normal `kill` or `pkill`."
+hints = ["Get the PID with `pgrep leaky-app`, then `kill PID`.", "`pkill leaky-app`"]
+setup = '''pgrep -x leaky-app >/dev/null || systemd-run -q --expand-environment=no --unit=leaky-$RANDOM --uid=student perl -e '$0="leaky-app"; sleep 100000 while 1'; sleep 0.4'''
+check = '''! pgrep -x leaky-app >/dev/null'''
+solution = "pkill leaky-app"
+explain = "You could stop it because it runs as your user. For someone else's process you would need `sudo`."
+
+[[lessons.exercises]]
+id = "kill-nine"
+title = "When polite doesn't work"
+prompt = "`stubborn-app` ignores `TERM`. Try a normal kill, see that it survives, then force it."
+hints = ["`pkill stubborn-app`, then `pgrep stubborn-app` to see it is still there.", "`pkill -9 stubborn-app`"]
+setup = '''pgrep -x stubborn-app >/dev/null || systemd-run -q --expand-environment=no --unit=stubborn-$RANDOM --uid=student perl -e '$SIG{TERM}="IGNORE"; $0="stubborn-app"; sleep 100000 while 1'; sleep 0.3'''
+check = '''! pgrep -x stubborn-app >/dev/null'''
+solution = "pkill stubborn-app\npkill -9 stubborn-app"
+explain = "`KILL` can't be caught, so the program gets no chance to save data or remove lock files. The one thing that survives it is a process stuck in disk I/O, shown as state `D`."
+
+[[lessons]]
+id = "jobs"
+title = "Jobs and priority"
+intro = '''
+- `command &` starts something in the background
+- Ctrl+Z pauses the foreground command
+- `jobs` lists them, `bg` resumes one in the background and `fg` brings one forward
+- `nohup command &` keeps it running after you log out
+- `nice -n 10 command` runs it at a lower priority
+'''
+[[lessons.exercises]]
+id = "background-job"
+title = "Run in the background"
+prompt = "Start `sleep 300` in the background, then list your jobs."
+hints = ["Put `&` at the end.", "`sleep 300 &` and then `jobs`"]
+ran = '^jobs'
+check = '''pgrep -u student -x sleep -a | grep -q 'sleep 300' || { echo "No sleep 300 is running yet."; exit 1; }'''
+solution = "sleep 300 &\njobs"
+explain = "`%1` refers to job 1, so `kill %1` stops it and `fg %1` brings it back."
+
+[[lessons.exercises]]
+id = "nice-run"
+title = "Be nice"
+prompt = "Start `sleep 400` in the background with a niceness of **15**, so it gives way to more important work."
+hints = ["`nice -n 15 COMMAND &`", "`nice -n 15 sleep 400 &`"]
+setup = "pkill -f 'sleep 400'; true"
+check = '''p=$(pgrep -f '^sleep 400') && [ "$(ps -o ni= -p ${p%%$'\n'*} | tr -d ' ')" = 15 ]'''
+solution = "nice -n 15 sleep 400 &"
+explain = "Niceness runs from -20 (greedy) to 19 (yields to everyone). Only root can go below 0. `renice` changes a process that is already running."
+
+[[lessons.exercises]]
+id = "lsof-deleted"
+title = "The disk that stays full"
+prompt = "Something deleted a log file, but a running process still has it open, so the space isn't freed. Find the **name of the process**. `sudo lsof +L1` lists open files with no name left on disk."
+hints = ["Run `sudo lsof +L1` and look at the COMMAND column and the paths under `/var/tmp`."]
+setup = '''pgrep -x loghog >/dev/null || systemd-run -q --expand-environment=no --unit=loghog-$RANDOM perl -e '$0="loghog"; open(F,">","/var/tmp/big.log"); syswrite(F,"x" x 3000000); unlink("/var/tmp/big.log"); sleep 100000 while 1'; sleep 0.4'''
+answer = "echo loghog"
+solution = "sudo lsof +L1"
+explain = "The fix is to restart or signal the process, not to delete more files. This is behind most cases where `df` says full and `du` can't find why."

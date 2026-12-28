@@ -1,0 +1,135 @@
+id = "networking"
+title = "Networking"
+summary = "Addresses, routes, ports, names, and a method for when it doesn't connect."
+
+[[lessons]]
+id = "addresses"
+title = "Addresses and routes"
+intro = '''
+This lab has a small private network. You are `10.20.0.10`. A second machine, `web.lab`, is at `10.20.0.1` and runs a web server.
+
+- `ip addr` (or `ip -br addr`) shows your addresses
+- `ip route` shows where packets go
+- `ping HOST` tests whether you can reach something. Use `-c 3` to stop after three.
+'''
+[[lessons.exercises]]
+id = "ip-addr"
+title = "Find your address"
+prompt = "Which network **interface** has the address `10.20.0.10`?"
+hints = ["`ip -br addr` gives one line per interface. Ignore anything after an `@`."]
+answer = "echo eth0"
+solution = "ip -br addr"
+explain = "`lo` is the loopback interface, which talks only to the machine itself. The `/24` means the first 24 bits are the network, so `10.20.0.*` is local."
+
+[[lessons.exercises]]
+id = "default-route"
+title = "Find the gateway"
+prompt = "What is the address of your **default gateway**?"
+hints = ["`ip route`, on the line that starts with `default`."]
+setup = "/usr/local/sbin/lab-net-up"
+answer = "ip route | awk '/^default/{print $3}'"
+solution = "ip route"
+explain = "Anything that isn't local goes there. If you can reach your own network but nothing beyond it, check this line first."
+
+[[lessons.exercises]]
+id = "ping-host"
+title = "Can you reach it?"
+prompt = "Send exactly 3 pings to `web.lab`."
+hints = ["`ping -c 3 web.lab`"]
+setup = "/usr/local/sbin/lab-net-up; nft flush ruleset"
+ran = '^ping\s+(?=.*-c\s*3\b).*(web\.lab|10\.20\.0\.1)\b'
+solution = "ping -c 3 web.lab"
+explain = "A reply proves the network path works. No reply proves less than you'd think, because many firewalls drop ping. AWS security groups do by default."
+
+[[lessons.exercises]]
+id = "add-address"
+title = "Add a second address"
+prompt = "Add the address `10.20.0.50/24` to `eth0`, as well as the one it has."
+hints = ["`ip addr add ADDRESS dev INTERFACE`, as root.", "`sudo ip addr add 10.20.0.50/24 dev eth0`"]
+setup = "/usr/local/sbin/lab-net-up; ip addr del 10.20.0.50/24 dev eth0 2>/dev/null; true"
+check = '''a=$(ip -4 addr show eth0); grep -q '10.20.0.50/24' <<< "$a" || exit 1; grep -q '10.20.0.10/24' <<< "$a"'''
+solution = "sudo ip addr add 10.20.0.50/24 dev eth0"
+explain = "Changes made with `ip` are gone after a reboot. Ubuntu Server keeps permanent settings in `/etc/netplan`."
+
+[[lessons]]
+id = "ports"
+title = "Ports and connections"
+intro = '''
+A service **listens** on a port. Clients connect to it.
+
+- `ss -tlnp` lists **t**cp **l**istening ports, **n**umeric, with the **p**rocess (use `sudo` to see them all)
+- `nc -zv HOST PORT` tests one port
+- `curl -v URL` tests a web service
+
+Look at the listening address. `127.0.0.1:5432` accepts only local connections, while `0.0.0.0:5432` accepts them from anywhere.
+'''
+[[lessons.exercises]]
+id = "ss-listen"
+title = "What is listening?"
+prompt = "A program is listening on a port between 7000 and 7999. Which port?"
+hints = ["`sudo ss -tlnp` and look at the Local Address column."]
+setup = '''systemctl is-active -q mystery || systemd-run -q --unit=mystery --working-directory=/opt/lab/web python3 -m http.server 7443 --bind 127.0.0.1; sleep 0.7'''
+answer = "echo 7443"
+solution = "sudo ss -tlnp"
+explain = "It is bound to `127.0.0.1`, so no other machine can reach it. That is the usual cause of \"works on the server, but not from my laptop\"."
+
+[[lessons.exercises]]
+id = "nc-port"
+title = "Test a port"
+prompt = "Test whether port **80** is open on `web.lab`, using `nc` without sending any data."
+hints = ["`-z` only checks the connection, `-v` tells you the result.", "`nc -zv web.lab 80`"]
+setup = "/usr/local/sbin/lab-net-up; systemctl start lab-web; nft flush ruleset"
+ran = '^nc\s+(?=.*-\w*z).*(web\.lab|10\.20\.0\.1)\s+80$'
+solution = "nc -zv web.lab 80"
+explain = "**Refused** means the machine answered but nothing listens there. A **timeout** means something dropped the packet, usually a firewall. That difference tells you where to look."
+
+[[lessons.exercises]]
+id = "curl-status"
+title = "Ask the API"
+prompt = "Fetch `http://web.lab/status.json`. What is the value of `status`?"
+hints = ["`curl http://web.lab/status.json`"]
+setup = "/usr/local/sbin/lab-net-up; systemctl start lab-web; nft flush ruleset"
+answer = "echo ok"
+solution = "curl -s http://web.lab/status.json"
+explain = "Pipe it to `jq .status` to pull out one field. `curl -I` shows only the headers, which is enough for a health check."
+
+[[lessons.exercises]]
+id = "curl-code"
+title = "Just the status code"
+prompt = "Request `http://web.lab/missing`. What **HTTP status code** does it return?"
+hints = ["`curl -I` shows the headers.", "`curl -s -o /dev/null -w '%{http_code}\\n' http://web.lab/missing`"]
+setup = "/usr/local/sbin/lab-net-up; systemctl start lab-web; nft flush ruleset"
+answer = "echo 404"
+solution = "curl -s -o /dev/null -w '%{http_code}\\n' http://web.lab/missing"
+explain = "`curl` exits with 0 even for a 404, because the request itself worked. Add `-f` in scripts to turn HTTP errors into failures."
+
+[[lessons]]
+id = "names"
+title = "Names and packets"
+intro = '''
+Programs look up a name in `/etc/hosts` first and then in DNS. The order is set in `/etc/nsswitch.conf`.
+
+- `getent hosts NAME` looks a name up the way programs do
+- `dig NAME` asks DNS **only** and ignores `/etc/hosts`
+- `tcpdump` shows you the packets themselves
+'''
+[[lessons.exercises]]
+id = "hosts-entry"
+title = "Name a machine"
+prompt = "Make the name `db.lab` resolve to `10.20.0.1` on this machine, then check it with `getent hosts db.lab`."
+hints = ["Add a line to `/etc/hosts`: address first, then name.", "`echo '10.20.0.1 db.lab' | sudo tee -a /etc/hosts`"]
+setup = "grep -v 'db\\.lab' /etc/hosts > /tmp/h; cat /tmp/h > /etc/hosts; rm /tmp/h"
+ran = '^getent\s+(a?hosts\w*)\s+db\.lab'
+check = '''[ "$(getent hosts db.lab | awk '{print $1}')" = 10.20.0.1 ]'''
+solution = "echo '10.20.0.1 db.lab' | sudo tee -a /etc/hosts\ngetent hosts db.lab"
+explain = "A forgotten `/etc/hosts` line is behind many \"it works for everyone but me\" mysteries, because `dig` won't show it."
+
+[[lessons.exercises]]
+id = "tcpdump-capture"
+title = "Watch the packets"
+prompt = "Capture 4 packets of traffic to or from port 80 into `/tmp/web.pcap`. The capture has to be running while you make a request, so start it in the background and then use `curl`."
+hints = ["`-i eth0` picks the interface, `-c 4` stops after four, `-w FILE` saves them.", "`sudo tcpdump -i eth0 -c 4 -w /tmp/web.pcap port 80 &`, then `curl http://web.lab/`"]
+setup = "rm -f /tmp/web.pcap; /usr/local/sbin/lab-net-up; systemctl start lab-web; nft flush ruleset"
+check = '''[ "$(tcpdump -nr /tmp/web.pcap port 80 2>/dev/null | wc -l)" -ge 4 ]'''
+solution = "sudo tcpdump -i eth0 -Z root -c 4 -w /tmp/web.pcap port 80 &\nsleep 2\ncurl -s http://web.lab/\nsleep 1"
+explain = "Read it back with `tcpdump -nr /tmp/web.pcap`. The first three packets are the TCP handshake: `[S]`, `[S.]`, `[.]`. If you see only `[S]` repeating, nothing is answering."

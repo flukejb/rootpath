@@ -1,0 +1,139 @@
+id = "services"
+title = "Packages and services"
+summary = "Install software, keep it running with systemd, and read its logs."
+
+[[lessons]]
+id = "packages"
+title = "Packages"
+intro = '''
+Debian and Ubuntu use `apt` to fetch packages and `dpkg` to install them.
+
+- `apt search WORD` and `apt show NAME` look things up
+- `sudo apt install NAME` installs, and `sudo apt remove NAME` removes
+- `dpkg -l` lists what is installed, `dpkg -L NAME` lists a package's files
+- `dpkg -S /path` tells you which package owns a file
+
+This lab has no internet, so you will install a package from a local file. On a networked machine, run `sudo apt update` before installing.
+'''
+[[lessons.exercises]]
+id = "dpkg-owner"
+title = "Who owns this file?"
+prompt = "Which package installed `/usr/bin/curl`?"
+hints = ["`dpkg -S` searches for a path.", "`dpkg -S /usr/bin/curl`"]
+answer = "echo curl"
+solution = "dpkg -S /usr/bin/curl"
+explain = "The name before the colon is the package. This gets really useful when the file and package names differ: try `dpkg -S /usr/bin/ss`."
+
+[[lessons.exercises]]
+id = "apt-install-local"
+title = "Install a package file"
+prompt = "Install `/opt/lab/hello-lab_1.0_all.deb` with `apt`, then run `hello-lab`."
+hints = ["`apt install` accepts a path. It must contain a `/`, or apt thinks it is a package name.", "`sudo apt install /opt/lab/hello-lab_1.0_all.deb`"]
+setup = "dpkg -P hello-lab >/dev/null 2>&1; true"
+ran = '^(/usr/bin/)?hello-lab$'
+check = '''dpkg -s hello-lab 2>/dev/null | grep -q '^Status: install ok installed' || { echo "hello-lab is not installed yet."; exit 1; }'''
+solution = "sudo apt install -y /opt/lab/hello-lab_1.0_all.deb\nhello-lab"
+explain = "`dpkg -i` would work too, but it doesn't fetch missing dependencies. `apt` does."
+
+[[lessons.exercises]]
+id = "apt-remove"
+title = "Remove it again"
+prompt = "Remove the `hello-lab` package completely, including any configuration."
+hints = ["`remove` keeps config files, `purge` doesn't.", "`sudo apt purge hello-lab`"]
+setup = "dpkg -i /opt/lab/hello-lab_1.0_all.deb >/dev/null"
+check = "! dpkg -s hello-lab >/dev/null 2>&1"
+solution = "sudo apt purge -y hello-lab"
+explain = "`sudo apt autoremove` then clears out dependencies nobody needs any more. Read its list before you agree."
+
+[[lessons]]
+id = "systemd"
+title = "Managing services"
+intro = '''
+systemd starts and supervises services.
+
+- `systemctl status NAME` shows state and recent log lines
+- `sudo systemctl start|stop|restart NAME` acts **now**
+- `sudo systemctl enable|disable NAME` decides what happens **at boot**
+- `sudo systemctl enable --now NAME` does both
+- `systemctl --failed` lists what is broken
+'''
+[[lessons.exercises]]
+id = "service-status"
+title = "Is it running?"
+prompt = "Check the status of the `cron` service."
+hints = ["`systemctl status cron`. Press `q` if it opens a pager."]
+setup = "systemctl start cron"
+ran = '^(sudo\s+)?systemctl\s+(.*\s)?status\s+(.*\s)?cron(\.service)?\b'
+solution = "systemctl status cron --no-pager"
+explain = "Read two lines first: **Loaded** says whether it starts at boot, and **Active** says what it is doing now."
+
+[[lessons.exercises]]
+id = "service-enable"
+title = "Now, and after a reboot"
+prompt = "Make the `ssh` service run now **and** start on every boot."
+hints = ["`start` and `enable` are separate. One option does both.", "`sudo systemctl enable --now ssh`"]
+setup = "systemctl disable --now ssh.service ssh.socket >/dev/null 2>&1; true"
+check = '''systemctl is-active -q ssh || { echo "ssh isn't running."; exit 1; }
+systemctl is-enabled -q ssh || { echo "ssh is running, but won't start at boot."; exit 1; }'''
+solution = "sudo systemctl enable --now ssh"
+explain = "Forgetting `enable` causes the outage that shows up months later, after a routine reboot."
+
+[[lessons.exercises]]
+id = "write-unit"
+title = "Write your own service"
+prompt = '''Create `/etc/systemd/system/clock.service` that runs `/usr/local/bin/clock.sh` (it exists already), restarts if it fails, and starts at boot. Then start it.
+
+```
+[Unit]
+Description=Clock
+
+[Service]
+ExecStart=/usr/local/bin/clock.sh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```'''
+hints = ["Edit with `sudo nano /etc/systemd/system/clock.service`. Save with Ctrl+O and Enter, exit with Ctrl+X.", "After changing unit files, run `sudo systemctl daemon-reload`.", "Then `sudo systemctl enable --now clock`"]
+setup = '''systemctl disable --now clock >/dev/null 2>&1; rm -f /etc/systemd/system/clock.service; printf '#!/bin/bash\nwhile :; do date; sleep 5; done\n' > /usr/local/bin/clock.sh; chmod 755 /usr/local/bin/clock.sh; systemctl daemon-reload'''
+check = '''[ -f /etc/systemd/system/clock.service ] || { echo "The unit file doesn't exist yet."; exit 1; }
+systemctl is-active -q clock || { echo "clock isn't running. Try: systemctl status clock"; exit 1; }
+systemctl is-enabled -q clock || { echo "clock isn't enabled at boot."; exit 1; }
+[ "$(systemctl show -P Restart clock)" = on-failure ] || { echo "Restart= isn't on-failure. Did you run daemon-reload?"; exit 1; }'''
+solution = '''printf '[Unit]\nDescription=Clock\n\n[Service]\nExecStart=/usr/local/bin/clock.sh\nRestart=on-failure\n\n[Install]\nWantedBy=multi-user.target\n' | sudo tee /etc/systemd/system/clock.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now clock'''
+explain = "That is all it takes to turn a script into a supervised service with logs. Units you write go in `/etc/systemd/system`, and packaged ones live in `/usr/lib/systemd/system`."
+
+[[lessons]]
+id = "journal"
+title = "Reading the journal"
+intro = '''
+systemd collects the output of every service in the **journal**.
+
+- `journalctl -u NAME` shows one service
+- `-f` follows live, `-n 50` shows the last 50 lines, `-e` jumps to the end
+- `--since "10 min ago"` limits the time
+- `-p err` shows only errors and worse
+- `-b` shows only this boot
+'''
+[[lessons.exercises]]
+id = "journal-unit"
+title = "Why did it fail?"
+prompt = "The service `billing` fails to start. Read its journal. Which **file** is it missing? Give the full path."
+hints = ["`journalctl -u billing`", "Look for a line saying a file could not be opened."]
+setup = '''printf '#!/bin/bash\necho "billing 2.4 starting"\necho "fatal: cannot open /etc/billing/license.key: No such file or directory" >&2\nexit 1\n' > /usr/local/bin/billing; chmod 755 /usr/local/bin/billing
+printf '[Unit]\nDescription=Billing\n[Service]\nExecStart=/usr/local/bin/billing\n' > /etc/systemd/system/billing.service; systemctl daemon-reload; systemctl start billing; sleep 0.5; true'''
+answer = "echo /etc/billing/license.key"
+solution = "journalctl -u billing --no-pager -n 20"
+explain = "`systemctl status` shows only the last few lines, and they are often not the ones that explain the failure. The journal has them all."
+
+[[lessons.exercises]]
+id = "timer"
+title = "Schedule with cron"
+prompt = "Using your own crontab, run `/usr/bin/true` every day at **02:30**. The five fields are minute, hour, day of month, month and day of week."
+hints = ["Edit with `crontab -e`, or pipe a line in with `echo '...' | crontab -`.", "The line is `30 2 * * * /usr/bin/true`"]
+setup = "crontab -r -u student 2>/dev/null; true"
+check = '''crontab -l -u student 2>/dev/null | grep -Eq '^30\s+0?2\s+\*\s+\*\s+\*\s+/usr/bin/true' '''
+solution = "echo '30 2 * * * /usr/bin/true' | crontab -"
+explain = "`crontab -` replaces the whole crontab, so look at `crontab -l` first on a real machine. Cron jobs get a very small `PATH`, so use full paths."

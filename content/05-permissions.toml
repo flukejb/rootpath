@@ -1,0 +1,135 @@
+id = "permissions"
+title = "Users and permissions"
+summary = "Who may do what, how to change it, and why \"permission denied\" is usually right."
+
+[[lessons]]
+id = "reading-perms"
+title = "Reading permissions"
+intro = '''
+`ls -l` shows something like `-rwxr-x---`. After the type character come three groups of three, for the **owner**, the **group** and **everyone else**.
+
+Each is **r**ead, **w**rite and e**x**ecute, also written as numbers: r=4, w=2, x=1. So `rwxr-x---` is `750`.
+
+On a folder, `r` lets you list names, `w` lets you add and remove files, and `x` lets you go in.
+'''
+[[lessons.exercises]]
+id = "read-mode"
+title = "Translate to numbers"
+prompt = "What is the numeric mode of a file shown as `-rw-r-----`?"
+hints = ["Owner is r+w = 4+2. Group is r = 4. Others have nothing."]
+accept = ["640", "0640"]
+solution = "stat -c '%a %A' /etc/shadow"
+explain = "`stat -c '%a %A' FILE` prints both forms for a real file. `/etc/shadow`, which holds password hashes, uses exactly this mode."
+
+[[lessons.exercises]]
+id = "chmod-exec"
+title = "Make a script runnable"
+prompt = "`~/hello.sh` won't run. Give its owner execute permission, then run it with `~/hello.sh`."
+hints = ["`chmod u+x FILE` adds execute for the owner.", "`chmod u+x ~/hello.sh` and then `~/hello.sh`"]
+setup = '''printf '#!/bin/bash\necho "it runs"\n' > $H/hello.sh; chown student: $H/hello.sh; chmod 644 $H/hello.sh'''
+ran = '^(~|\./|/home/student|\$HOME).*hello\.sh$|^\./hello\.sh$'
+check = "[ -x $H/hello.sh ]"
+solution = "chmod u+x ~/hello.sh\n~/hello.sh"
+explain = "`#!/bin/bash` on the first line tells the kernel which program should interpret the file. Without the `x` bit, the kernel never gets that far."
+
+[[lessons.exercises]]
+id = "chmod-key"
+title = "Lock down a private key"
+prompt = "SSH refuses private keys that others can read. Set `~/id_demo` so only its owner can read and write it, and nobody else can do anything."
+hints = ["Owner rw is 6. The other two are 0.", "`chmod 600 ~/id_demo`"]
+setup = "echo secret > $H/id_demo; chown student: $H/id_demo; chmod 644 $H/id_demo"
+check = '[ "$(stat -c %a $H/id_demo)" = 600 ]'
+solution = "chmod 600 ~/id_demo"
+explain = "Numbers set the whole mode at once. Letters such as `go-rwx` change only what you name."
+
+[[lessons]]
+id = "users-groups"
+title = "Users, groups and sudo"
+intro = '''
+`sudo COMMAND` runs one command as root. In this lab you don't need a password for it.
+
+- `useradd -m -s /bin/bash NAME` creates a user with a home folder
+- `groupadd NAME` creates a group
+- `usermod -aG GROUP USER` adds a user to a group. Without `-a` it **replaces** their other groups.
+- `chown USER:GROUP FILE` changes ownership
+'''
+[[lessons.exercises]]
+id = "useradd"
+title = "Create a user"
+prompt = "Create a user called `maria` with a home folder and `/bin/bash` as the shell."
+hints = ["You need root, so start with `sudo`.", "`sudo useradd -m -s /bin/bash maria`"]
+setup = "userdel -r maria 2>/dev/null; groupdel maria 2>/dev/null; true"
+check = '''e=$(getent passwd maria) || { echo "There is no user maria yet."; exit 1; }
+[ -d /home/maria ] || { echo "maria exists but has no home folder."; exit 1; }
+[ "${e##*:}" = /bin/bash ] || { echo "maria's shell is ${e##*:}, not /bin/bash."; exit 1; }'''
+solution = "sudo useradd -m -s /bin/bash maria"
+explain = "The new line is in `/etc/passwd`. The account has no password yet, so nobody can log in with one until you run `sudo passwd maria`."
+
+[[lessons.exercises]]
+id = "shared-group"
+title = "Give a team access"
+prompt = "Create a group `webteam`, and add the existing user `deploy` to it **without** removing `deploy` from the `ops` group."
+hints = ["Two commands: `groupadd`, then `usermod`.", "`sudo groupadd webteam` and `sudo usermod -aG webteam deploy`"]
+setup = '''userdel -r deploy 2>/dev/null; groupdel webteam 2>/dev/null; groupdel deploy 2>/dev/null; groupadd -f ops; useradd -m -G ops deploy'''
+check = '''g=" $(id -nG deploy) "; [[ $g == *" webteam "* ]] || { echo "deploy is not in webteam yet."; exit 1; }
+[[ $g == *" ops "* ]] || { echo "deploy lost the ops group. Did you leave out -a?"; exit 1; }'''
+solution = "sudo groupadd webteam\nsudo usermod -aG webteam deploy"
+explain = "Group changes apply at the next login. If a user says it isn't working, ask them to log out and in, and check with `id`."
+
+[[lessons.exercises]]
+id = "setgid-share"
+title = "Build a shared folder"
+prompt = '''Set up `/srv/share` so that:
+
+- it belongs to user `root` and group `ops`
+- owner and group have full access, and others have none
+- new files inside it automatically belong to `ops` (the **setgid** bit, a leading `2`)'''
+hints = ["`chown root:ops` sets ownership.", "Mode is setgid 2, owner 7, group 7, others 0.", "`sudo chown root:ops /srv/share` and `sudo chmod 2770 /srv/share`"]
+setup = "groupadd -f ops; rm -rf /srv/share; mkdir -m 755 /srv/share"
+check = '''[ "$(stat -c '%U:%G' /srv/share)" = root:ops ] || { echo "Ownership is $(stat -c '%U:%G' /srv/share)."; exit 1; }
+[ "$(stat -c %a /srv/share)" = 2770 ] || { echo "Mode is $(stat -c %a /srv/share)."; exit 1; }'''
+solution = "sudo chown root:ops /srv/share\nsudo chmod 2770 /srv/share"
+explain = "Without setgid, each new file gets its creator's own group and teammates can't edit it. It shows as `s` in `drwxrws---`."
+
+[[lessons]]
+id = "special-perms"
+title = "Beyond rwx"
+intro = '''
+Three more things decide access:
+
+- **setuid**: a program with this bit runs as the file's owner. `passwd` needs it to write `/etc/shadow`.
+- **umask**: the permissions taken away from every new file
+- **ACLs**: extra rules for particular users, set with `setfacl` and read with `getfacl`
+'''
+[[lessons.exercises]]
+id = "find-setuid"
+title = "Audit setuid programs"
+prompt = "List every setuid file under `/usr/bin`. This is a standard security check on any server."
+hints = ["`find` has a `-perm` test, and setuid is 4000.", "`find /usr/bin -perm -4000`"]
+ran = 'find\s+/usr/?(bin)?/?\s.*-perm\s+(-|/)(4000|u=s|u\+s)'
+any_exit = true
+solution = "find /usr/bin -perm -4000"
+explain = "Every file listed runs as root no matter who starts it. An entry you can't explain needs investigating."
+
+[[lessons.exercises]]
+id = "umask-private"
+title = "Private by default"
+prompt = "In your shell, set the umask so new files are readable and writable by you **only**. Then create `~/private.txt` with `touch`."
+hints = ["Files start from 666. Take away everything for group and others.", "`umask 077` and then `touch ~/private.txt`"]
+setup = "rm -f $H/private.txt"
+ran = '^umask\s+0*77'
+check = '[ "$(stat -c %a $H/private.txt)" = 600 ]'
+solution = "umask 077\ntouch ~/private.txt\numask 022"
+explain = "The umask belongs to this shell only. Run `umask 022` to put back the usual default, or your next files will be private too."
+
+[[lessons.exercises]]
+id = "acl-one-user"
+title = "Let in one more person"
+prompt = "`/srv/report.txt` is `640 root:root`. Let the user `deploy` read it, without changing its owner, group or the access of others."
+hints = ["`setfacl -m u:NAME:PERMS FILE`", "`sudo setfacl -m u:deploy:r /srv/report.txt`"]
+setup = '''id deploy >/dev/null 2>&1 || useradd -m deploy; rm -f /srv/report.txt; echo figures > /srv/report.txt; chmod 640 /srv/report.txt'''
+check = '''[ "$(stat -c '%U:%G' /srv/report.txt)" = root:root ] || { echo "The owner or group changed."; exit 1; }
+[ "$(stat -c %A /srv/report.txt | cut -c8-10)" = --- ] || { echo "Everyone else has access now."; exit 1; }
+getfacl -cp /srv/report.txt | grep -q '^user:deploy:r' '''
+solution = "sudo setfacl -m u:deploy:r /srv/report.txt"
+explain = "`ls -l` now shows a `+` after the mode. That `+` means the letters aren't the whole story, so run `getfacl`."

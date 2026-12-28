@@ -1,0 +1,8 @@
+Package: hello-lab
+Version: 1.0
+Architecture: all
+Maintainer: Lab <lab@localhost>
+Section: misc
+Priority: optional
+Description: Prints a greeting
+ A tiny package for practising dpkg and apt without internet access.

@@ -1,0 +1,110 @@
+id = "files"
+title = "Files and folders"
+summary = "Create, copy, move, link and safely delete things."
+
+[[lessons]]
+id = "creating"
+title = "Creating"
+intro = '''
+`mkdir` makes folders and `touch` makes empty files. `mkdir -p` makes the whole path at once and does not complain if part of it exists.
+'''
+[[lessons.exercises]]
+id = "mkdir-nested"
+title = "Make a nested folder"
+prompt = "Create `~/projects/site/css` with a single command. None of those folders exist yet."
+hints = ["Plain `mkdir` refuses, because the parent is missing. Which option creates parents?", "`mkdir -p ~/projects/site/css`"]
+setup = "rm -rf $H/projects"
+check = "[ -d $H/projects/site/css ]"
+solution = "mkdir -p ~/projects/site/css"
+explain = "`-p` stands for parents. Scripts use it all the time because running it twice is harmless."
+
+[[lessons.exercises]]
+id = "touch-many"
+title = "Many files at once"
+prompt = "Create twelve empty files, `~/months/01.txt` to `~/months/12.txt`. The folder exists. Try the shell's brace expansion: `{01..12}`."
+hints = ["`echo {01..12}` shows you what the shell expands it to.", "`touch ~/months/{01..12}.txt`"]
+setup = "rm -rf $H/months; mkdir $H/months; chown student: $H/months"
+check = '[ "$(ls $H/months)" = "$(printf "%s.txt\n" {01..12})" ]'
+solution = "touch ~/months/{01..12}.txt"
+explain = "The shell expands the braces before `touch` even starts. `touch` just sees twelve names."
+
+[[lessons]]
+id = "copy-move"
+title = "Copy, move, delete"
+intro = '''
+- `cp from to` copies. Add `-r` for folders.
+- `mv from to` moves, and is also how you rename.
+- `rm file` deletes. Add `-r` for folders.
+
+There is no recycle bin. `rm` is final, so check with `ls` first when you use a pattern.
+'''
+[[lessons.exercises]]
+id = "cp-backup"
+title = "Take a backup first"
+prompt = "Before editing a config file, copy it. Copy `~/app/app.conf` to `~/app/app.conf.bak`, keeping its original timestamp."
+hints = ["`cp -p` preserves mode, ownership and time.", "`cp -p ~/app/app.conf ~/app/app.conf.bak`"]
+setup = '''rm -rf $H/app; mkdir $H/app; echo port=8080 > $H/app/app.conf; touch -d 2024-01-15 $H/app/app.conf; chown -R student: $H/app'''
+check = '''cd $H/app; [ -f app.conf ] && cmp -s app.conf app.conf.bak || { echo "app.conf.bak is missing or different."; exit 1; }
+[ "$(stat -c %Y app.conf)" = "$(stat -c %Y app.conf.bak)" ] || { echo "The copy is there, but it has a new timestamp."; exit 1; }'''
+solution = "cp -p ~/app/app.conf ~/app/app.conf.bak"
+explain = "`cp -a` goes further: it is recursive and keeps everything it can. Use it to copy whole folders faithfully."
+
+[[lessons.exercises]]
+id = "mv-rename"
+title = "Rename and move"
+prompt = "Move `~/inbox/reprot.txt` into `~/archive/` and fix the spelling to `report.txt`, in one command."
+hints = ["The destination can include the new file name.", "`mv ~/inbox/reprot.txt ~/archive/report.txt`"]
+setup = '''rm -rf $H/inbox $H/archive; mkdir $H/inbox $H/archive; echo Q3 numbers > $H/inbox/reprot.txt; chown -R student: $H/inbox $H/archive'''
+check = '''[ ! -e $H/inbox/reprot.txt ] && grep -q Q3 $H/archive/report.txt'''
+solution = "mv ~/inbox/reprot.txt ~/archive/report.txt"
+explain = "On the same filesystem, `mv` only changes the name, so moving a 100 GB file is instant. Across filesystems it has to copy and delete."
+
+[[lessons.exercises]]
+id = "rm-pattern"
+title = "Delete by pattern"
+prompt = "Delete every `.tmp` file in `~/work`, and leave the other files alone. Preview the pattern with `ls` before you delete."
+hints = ["`*` matches any characters.", "`ls ~/work/*.tmp` and then `rm ~/work/*.tmp`"]
+setup = '''rm -rf $H/work; mkdir $H/work; cd $H/work; touch a.tmp b.tmp c.tmp notes.txt tmp.md; chown -R student: .'''
+check = '''cd $H/work; [ "$(ls | xargs)" = "notes.txt tmp.md" ]'''
+solution = "ls ~/work/*.tmp\nrm ~/work/*.tmp"
+explain = "A stray space changes everything: `rm * .tmp` deletes every file, then looks for one called `.tmp`. That is why you preview."
+
+[[lessons.exercises]]
+id = "awkward-names"
+title = "Awkward names"
+prompt = "Delete the file called `old notes.txt` in `~/odd`. Keep the files `old` and `notes.txt`."
+hints = ["A space separates arguments unless you quote it.", '''`rm "$HOME/odd/old notes.txt"`, or `rm ~/odd/"old notes.txt"`''']
+setup = '''rm -rf $H/odd; mkdir $H/odd; cd $H/odd; touch old notes.txt "old notes.txt"; chown -R student: .'''
+check = '''cd $H/odd; [ -e old ] && [ -e notes.txt ] && [ ! -e "old notes.txt" ]'''
+solution = 'rm ~/odd/"old notes.txt"'
+explain = "Quote anything that might contain a space. In scripts, that means writing `\"$file\"` and never bare `$file`."
+
+[[lessons]]
+id = "links"
+title = "Links"
+intro = '''
+A file's name is only a pointer to an **inode**, the record that holds its data and permissions.
+
+- A **symbolic link** (`ln -s target name`) is a small file that says "look over there". It breaks if the target goes away.
+- A **hard link** (`ln target name`) is a second name for the same inode. Neither name is more real than the other.
+'''
+[[lessons.exercises]]
+id = "symlink-release"
+title = "Point to the current release"
+prompt = "Create a symbolic link `~/deploy/current` that points to `~/deploy/v2`."
+hints = ["Target first, link name second.", "`ln -s ~/deploy/v2 ~/deploy/current`"]
+setup = '''rm -rf $H/deploy; mkdir -p $H/deploy/v1 $H/deploy/v2; chown -R student: $H/deploy'''
+check = '''[ -L $H/deploy/current ] && [ "$(readlink -f $H/deploy/current)" = $H/deploy/v2 ]'''
+solution = "ln -s ~/deploy/v2 ~/deploy/current"
+explain = "Many deployment tools work this way. Switching versions, or rolling back, only means changing where one link points."
+
+[[lessons.exercises]]
+id = "hardlink-inode"
+title = "Two names, one file"
+prompt = "Create a hard link `~/ledger-copy.txt` to `~/ledger.txt`. Then compare them with `ls -li` and see that the first column, the inode, is the same."
+hints = ["Same command as before, without `-s`.", "`ln ~/ledger.txt ~/ledger-copy.txt`"]
+setup = '''rm -f $H/ledger*.txt; echo balance > $H/ledger.txt; chown student: $H/ledger.txt'''
+ran = '^ls\s+.*-\w*i'
+check = '''[ $H/ledger.txt -ef $H/ledger-copy.txt ] && [ ! -L $H/ledger-copy.txt ] || { echo "ledger-copy.txt is not a hard link to ledger.txt yet."; exit 1; }'''
+solution = "ln ~/ledger.txt ~/ledger-copy.txt\nls -li ~/ledger*"
+explain = "The data is freed only when the last name is removed and no program has the file open. That second part explains a full disk that stays full after you delete a log."

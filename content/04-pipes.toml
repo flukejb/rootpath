@@ -1,0 +1,125 @@
+id = "pipes"
+title = "Pipes and redirection"
+summary = "Join small tools together, and send output where you want it."
+
+[[lessons]]
+id = "redirection"
+title = "Redirecting output"
+intro = '''
+Every program starts with three open streams: **0** is input, **1** is normal output and **2** is errors.
+
+- `> file` sends output to a file, replacing it
+- `>> file` adds to the end
+- `2> file` redirects errors only
+- `> file 2>&1` sends both to the same place
+- `/dev/null` throws away anything you send it
+'''
+[[lessons.exercises]]
+id = "redirect-save"
+title = "Save output"
+prompt = "Save the long listing of `/etc` (`ls -l /etc`) to `~/etc-list.txt`."
+hints = ["`ls -l /etc > ~/etc-list.txt`"]
+setup = "rm -f $H/etc-list.txt"
+check = "grep -q ' passwd$' $H/etc-list.txt && grep -q '^d' $H/etc-list.txt"
+solution = "ls -l /etc > ~/etc-list.txt"
+explain = "The shell creates the file before the command runs. That is why `sort f > f` leaves you with an empty file."
+
+[[lessons.exercises]]
+id = "redirect-append"
+title = "Append, don't replace"
+prompt = "Add the line `10.20.0.1 gateway` to the end of `~/hosts.txt` and keep what is already there."
+hints = ["One `>` replaces, two append.", "`echo '10.20.0.1 gateway' >> ~/hosts.txt`"]
+setup = "echo '10.20.0.10 lab' > $H/hosts.txt; chown student: $H/hosts.txt"
+check = '''[ "$(cat $H/hosts.txt)" = "$(printf '10.20.0.10 lab\n10.20.0.1 gateway')" ] || { echo "hosts.txt should have the original line first, then the new one."; exit 1; }'''
+solution = "echo '10.20.0.1 gateway' >> ~/hosts.txt"
+explain = "Mixing up `>` and `>>` is a classic way to lose a config file. Run `set -o noclobber` and the shell will refuse to overwrite with `>`."
+
+[[lessons.exercises]]
+id = "redirect-errors"
+title = "Separate the errors"
+prompt = "Run `ls /etc/passwd /nope`. One path exists and one does not. Send normal output to `~/good.txt` and errors to `~/bad.txt`."
+hints = ["You can use both redirections on one command.", "`ls /etc/passwd /nope > ~/good.txt 2> ~/bad.txt`"]
+setup = "rm -f $H/good.txt $H/bad.txt"
+check = '''[ "$(cat $H/good.txt)" = /etc/passwd ] && grep -q nope $H/bad.txt'''
+solution = "ls /etc/passwd /nope > ~/good.txt 2> ~/bad.txt"
+explain = "Because errors use their own stream, they still reach your screen when you pipe or save the normal output."
+
+[[lessons]]
+id = "pipelines"
+title = "Pipelines"
+intro = '''
+`a | b` feeds the output of `a` into `b`. Build a pipeline one stage at a time and look at the output after each.
+
+- `sort` orders lines, `-n` numerically, `-r` in reverse
+- `uniq -c` counts repeats, but only **neighbouring** ones, so sort first
+- `cut -d: -f1` takes the first field, split on `:`
+- `tr`, `head`, `wc` and `grep` all work in pipes too
+'''
+[[lessons.exercises]]
+id = "cut-shells"
+title = "List every user"
+prompt = "Print only the usernames from `/etc/passwd` in alphabetical order, and save them to `~/users.txt`. The name is the first field, and fields are split by `:`."
+hints = ["`cut -d: -f1 /etc/passwd` gives the names.", "`cut -d: -f1 /etc/passwd | sort > ~/users.txt`"]
+setup = "rm -f $H/users.txt"
+check = '''diff -q <(cut -d: -f1 /etc/passwd | sort) <(LC_ALL=C.UTF-8 sort $H/users.txt) && sort -c $H/users.txt'''
+solution = "cut -d: -f1 /etc/passwd | sort > ~/users.txt"
+explain = "You will see many accounts you never created. Services run as their own users so that one compromised service cannot touch the others."
+
+[[lessons.exercises]]
+id = "top-ip"
+title = "Find the noisiest client"
+prompt = "`~/access.log` starts each line with a client IP. Which IP made the most requests?"
+hints = ["Take the first field, sort it, count repeats, then sort by count.", "`cut -d' ' -f1 ~/access.log | sort | uniq -c | sort -rn | head -3`"]
+setup = '''for i in $(seq 1 500); do case $((i*7%10)) in 0|1|2|3) ip=203.0.113.77;; 4|5|6) ip=198.51.100.4;; 7|8) ip=192.0.2.15;; *) ip=192.0.2.$((i%40));; esac; echo "$ip - - GET /p/$((i%9)) $((i%11==0?500:200))"; done > $H/access.log; chown student: $H/access.log'''
+answer = "cut -d' ' -f1 $H/access.log | sort | uniq -c | sort -rn | awk 'NR==1{print $2}'"
+solution = "cut -d' ' -f1 ~/access.log | sort | uniq -c | sort -rn | head -3"
+explain = "`sort | uniq -c | sort -rn | head` answers \"what is the top anything?\" It is worth memorising."
+
+[[lessons.exercises]]
+id = "tee-sudo"
+title = "Write to a protected file"
+prompt = "Write `nameserver 9.9.9.9` to `/etc/lab-dns.conf`, which only root can write. `sudo echo ... > file` fails, because your own shell opens the file, not `sudo`. Use `tee`."
+hints = ["`tee FILE` copies its input to a file and to the screen. Run `tee` with `sudo`.", "`echo 'nameserver 9.9.9.9' | sudo tee /etc/lab-dns.conf`"]
+setup = "rm -f /etc/lab-dns.conf"
+check = "grep -qx 'nameserver 9.9.9.9' /etc/lab-dns.conf"
+solution = "echo 'nameserver 9.9.9.9' | sudo tee /etc/lab-dns.conf"
+explain = "`tee -a` appends. You will see `| sudo tee` in nearly every server guide, and this is why."
+
+[[lessons]]
+id = "sed-awk"
+title = "sed, awk and xargs"
+intro = '''
+- `sed 's/old/new/g'` replaces text. With `-i` it edits the file in place.
+- `awk '{print $2}'` works on columns, and can filter and add up: `awk '$3 > 100 {n += $3} END {print n}'`
+- `xargs` turns input lines into arguments for another command
+'''
+[[lessons.exercises]]
+id = "sed-port"
+title = "Edit without an editor"
+prompt = "Change the port in `~/service.conf` from `8080` to `9090` using `sed -i`. Leave everything else as it is."
+hints = ["`s/OLD/NEW/` is the substitution.", "`sed -i 's/port=8080/port=9090/' ~/service.conf`"]
+setup = '''printf 'name=api\nport=8080\nupstream=10.0.0.5:18080\n' > $H/service.conf; chown student: $H/service.conf'''
+check = '''[ "$(cat $H/service.conf)" = "$(printf 'name=api\nport=9090\nupstream=10.0.0.5:18080')" ] || { echo "Check the file. Did the upstream line change as well, or the port not at all?"; exit 1; }'''
+solution = "sed -i 's/port=8080/port=9090/' ~/service.conf"
+explain = "Matching `port=8080` and not just `8080` protected the upstream line. Use `sed -i.bak` to keep a backup."
+
+[[lessons.exercises]]
+id = "awk-sum"
+title = "Add up a column"
+prompt = "In `~/usage.txt`, column 2 is megabytes per user. What is the total?"
+hints = ["awk can keep a running total: `{n += $2}`.", "`awk '{n += $2} END {print n}' ~/usage.txt`"]
+setup = '''printf 'ana 120\nbo 455\ncy 81\ndee 1024\neli 37\n' > $H/usage.txt; chown student: $H/usage.txt'''
+answer = "awk '{n += $2} END {print n; print n \" MB\"}' $H/usage.txt"
+solution = "awk '{n += $2} END {print n}' ~/usage.txt"
+explain = "The block without a condition runs for each line. `END` runs once, after the last one."
+
+[[lessons.exercises]]
+id = "xargs-grep"
+title = "Turn output into arguments"
+prompt = "`~/todo-files.txt` holds a list of file paths. Delete all the files it lists, using `xargs`."
+hints = ["`xargs CMD < list` runs CMD with the lines as arguments.", "`xargs rm < ~/todo-files.txt`"]
+setup = '''rm -rf $H/junk; mkdir $H/junk; for i in 1 2 3 4 5; do touch $H/junk/f$i; done; printf "$H/junk/f%s\n" 1 2 4 > $H/todo-files.txt; chown -R student: $H/junk $H/todo-files.txt'''
+ran = 'xargs'
+check = '''[ "$(ls $H/junk | xargs)" = "f3 f5" ]'''
+solution = "xargs rm < ~/todo-files.txt"
+explain = "Names with spaces break plain `xargs`. The safe pairing is `find ... -print0 | xargs -0 ...`."

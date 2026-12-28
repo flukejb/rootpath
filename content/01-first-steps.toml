@@ -1,0 +1,124 @@
+id = "first-steps"
+title = "First steps"
+summary = "Find out who and where you are, move around, and get help without leaving the terminal."
+
+[[lessons]]
+id = "where-am-i"
+title = "Who and where"
+intro = '''
+The window on the right is a **shell**. It prints a prompt, you type a command, press Enter, and it prints the result.
+
+The prompt `student@lab:~$` already tells you three things: your user (`student`), the machine (`lab`) and the folder you are in (`~`, short for your home folder).
+'''
+[[lessons.exercises]]
+id = "whoami"
+title = "Ask who you are"
+prompt = "Run the command that prints your username. It reads like the question: `whoami`."
+hints = ["Click in the terminal, type `whoami`, press Enter."]
+ran = '^whoami$'
+solution = "whoami"
+explain = "Every process on Linux runs as some user. `whoami` tells you which one your shell is running as, and that decides what you may read and change."
+
+[[lessons.exercises]]
+id = "pwd"
+title = "Find your current folder"
+prompt = "Print the full path of the folder you are in. The command is short for **p**rint **w**orking **d**irectory."
+hints = ["Three letters.", "`pwd`"]
+ran = '^pwd\b'
+solution = "pwd"
+explain = "Paths start at `/`, the root of the whole filesystem. `/home/student` is your home folder, and `~` is shorthand for it."
+
+[[lessons.exercises]]
+id = "hostname-answer"
+title = "Name this machine"
+prompt = "What is the name of the machine you are logged in to? Use `hostname`, then type the name in the box below."
+hints = ["It is also in your prompt, after the `@`."]
+answer = "hostname"
+solution = "hostname"
+explain = "When you have six SSH windows open, the hostname in the prompt is what stops you restarting the wrong server."
+
+[[lessons]]
+id = "moving-around"
+title = "Moving around"
+intro = '''
+`ls` lists what is in a folder and `cd` moves you to another one.
+
+- `cd /etc` goes to an **absolute** path, starting from `/`
+- `cd logs` goes to a **relative** path, starting from where you are
+- `cd ..` goes up one level
+- `cd` on its own takes you home
+'''
+[[lessons.exercises]]
+id = "ls-root"
+title = "Look at the top of the tree"
+prompt = "List the contents of the root folder, `/`."
+hints = ["`ls` takes the folder as an argument.", "`ls /`"]
+ran = '^ls\s+(-\w+\s+)*/$'
+solution = "ls /"
+explain = "`/etc` holds configuration, `/var` holds data that changes (logs live in `/var/log`), `/usr` holds installed programs, and `/home` holds people's files. Nearly every distribution uses this layout."
+
+[[lessons.exercises]]
+id = "cd-log"
+title = "Go to the log folder"
+prompt = "Change to `/var/log`, then run `pwd` to prove you got there."
+hints = ["`cd` changes folder.", "`cd /var/log` and then `pwd`"]
+check = '''awk -F'\t' '$1==0 && $3=="/var/log" && $4 ~ /^pwd/ {f=1} END {exit !f}' /var/lib/lab/history'''
+solution = "cd /var/log\npwd"
+explain = "`cd` prints nothing when it works. Silence means success for most Linux commands."
+
+[[lessons.exercises]]
+id = "ls-hidden"
+title = "See hidden files"
+prompt = "Files whose names start with a dot are hidden from plain `ls`. List **all** files in your home folder in **long** format."
+hints = ["You need two options: `-l` for long and `-a` for all.", "Options can be combined: `ls -la ~`"]
+ran = '^ls\s+(?=.*-\w*l)(?=.*(-\w*[aA]|--all|--almost-all))'
+solution = "ls -la ~"
+explain = "Each line shows permissions, link count, owner, group, size, time and name. The first character is the type: `d` for a folder, `-` for a file, `l` for a link."
+
+[[lessons.exercises]]
+id = "find-treasure"
+title = "Follow the path"
+prompt = "Somewhere below `~/maze` there is one file. Explore with `cd` and `ls`. What is the file called?"
+hints = ["`ls -R ~/maze` lists every folder below it in one go."]
+setup = '''rm -rf $H/maze; mkdir -p $H/maze/{north/{cave,river},south/{gate,tower/attic}}; touch $H/maze/south/tower/attic/lantern.txt; chown -R student: $H/maze'''
+answer = "echo lantern.txt; echo lantern"
+solution = "ls -R ~/maze"
+explain = "`-R` means recursive. Press Tab while typing a path and the shell completes it for you, which is faster and avoids typos."
+
+[[lessons]]
+id = "getting-help"
+title = "Getting help"
+intro = '''
+Nobody remembers every option. You look them up:
+
+- `man ls` opens the manual. Scroll with the arrow keys, search with `/word`, leave with `q`.
+- `ls --help` prints a shorter summary.
+- `help cd` covers commands built into the shell itself.
+- `type cd` tells you which kind a command is.
+'''
+[[lessons.exercises]]
+id = "type-cd"
+title = "Built in or a file?"
+prompt = "Some commands are programs on disk and some are part of the shell. Use `type` to find out what `cd` is."
+hints = ["`type cd`"]
+ran = '^type\s+(-\w+\s+)?cd$'
+solution = "type cd"
+explain = "`cd` has to be built in. A separate program could only change its own folder, not your shell's."
+
+[[lessons.exercises]]
+id = "man-search"
+title = "Search the manuals"
+prompt = "You want to change a password but forgot the command. `man -k WORD` searches the summary line of every manual. Search for `password`."
+hints = ["`man -k password`", "`apropos password` does the same."]
+ran = '^(man\s+-k|apropos)\s+.*password'
+solution = "man -k password"
+explain = "The number in brackets is the manual section: 1 is commands, 5 is file formats, 8 is admin tools. `man 5 passwd` and `man 1 passwd` are different pages."
+
+[[lessons.exercises]]
+id = "sort-help"
+title = "Look up an option"
+prompt = "Use `sort --help` or `man sort` to find the **short option** that sorts in reverse order. Type it below, dash included."
+hints = ["Look for the word *reverse* in the output."]
+accept = ["-r", "r"]
+solution = "sort --help | grep -i reverse"
+explain = "Most options have a short form (`-r`) and a long form (`--reverse`). Short is quicker to type, long is easier to read in scripts."

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Run a command as if you were on the other machine (10.20.0.1).
+[ $# -gt 0 ] || { echo "usage: outside COMMAND [ARGS...]   (runs it from 10.20.0.1)"; exit 2; }
+exec sudo nsenter --net=/run/netns/outside setpriv --reuid nobody --regid nogroup --clear-groups "$@"

@@ -1,0 +1,60 @@
+# The practice machine: a full Ubuntu userland with systemd as PID 1.
+# It is disposable. "Reset lab" throws it away and starts a new one.
+FROM docker.io/library/ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus sudo bash-completion man-db manpages less nano vim-tiny \
+      procps psmisc htop lsof strace file tree bc jq acl attr rsync cron logrotate \
+      iproute2 iputils-ping dnsutils curl wget netcat-openbsd tcpdump traceroute \
+      nftables iptables openssh-server openssh-client openssl \
+      e2fsprogs util-linux fdisk xz-utils zip unzip bzip2 \
+      python3 kmod libcap2-bin locales ca-certificates gawk apt-utils shellcheck \
+ && apt-get clean
+
+# Ubuntu's container image drops man pages. Bring them back for the packages we teach.
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes \
+ && (rm -f /usr/bin/man; dpkg-divert --quiet --remove --rename /usr/bin/man || true) \
+ && apt-get update \
+ && apt-get install -y --reinstall --no-install-recommends \
+      coreutils gnu-coreutils rust-coreutils findutils grep sed gawk tar gzip bash util-linux mount passwd login \
+      procps psmisc iproute2 iputils-ping nftables iptables systemd man-db sudo \
+      e2fsprogs openssh-client curl dpkg apt \
+ && apt-get clean && rm -rf /var/lib/apt/lists/* \
+ && mandb -cq
+
+# Units that make no sense inside a container.
+RUN systemctl mask systemd-udevd.service systemd-udevd-kernel.socket systemd-udevd-control.socket \
+      systemd-modules-load.service sys-kernel-debug.mount sys-kernel-tracing.mount \
+      systemd-networkd-wait-online.service systemd-resolved.service systemd-networkd.service \
+      systemd-networkd.socket getty.target console-getty.service systemd-logind.service \
+      apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer man-db.timer \
+ && systemctl disable ssh.service ssh.socket nftables.service cron.service || true
+
+# A tiny local package, so the apt lessons work with no internet.
+COPY hello-lab /tmp/hello-lab
+RUN chmod 755 /tmp/hello-lab /tmp/hello-lab/DEBIAN /tmp/hello-lab/usr/bin/hello-lab \
+ && mkdir -p /opt/lab && dpkg-deb --root-owner-group --build /tmp/hello-lab /opt/lab/hello-lab_1.0_all.deb \
+ && rm -rf /tmp/hello-lab
+
+RUN userdel -r ubuntu 2>/dev/null; useradd -m -s /bin/bash -G sudo,adm,systemd-journal student \
+ && echo 'student ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/student && chmod 440 /etc/sudoers.d/student \
+ && mkdir -p /var/lib/lab && touch /var/lib/lab/history && chmod 777 /var/lib/lab && chmod 666 /var/lib/lab/history \
+ && touch /home/student/.sudo_as_admin_successful
+
+COPY lab-net-up /usr/local/sbin/lab-net-up
+COPY outside /usr/local/bin/outside
+COPY lab-net.service lab-web.service /etc/systemd/system/
+RUN chmod 755 /usr/local/sbin/lab-net-up /usr/local/bin/outside \
+ && mkdir -p /opt/lab/web && echo 'Hello from web.lab' > /opt/lab/web/index.html \
+ && echo '{"service":"web","status":"ok","port":80}' > /opt/lab/web/status.json \
+ && systemctl enable lab-net.service lab-web.service
+
+COPY bash-hook.sh /etc/lab-hook.sh
+RUN echo '. /etc/lab-hook.sh' >> /etc/bash.bashrc \
+ && for f in /etc/skel/.bashrc /home/student/.bashrc /root/.bashrc; do echo '. /etc/lab-hook.sh' >> $f; done
+
+ENV LANG=C.UTF-8 EDITOR=nano
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

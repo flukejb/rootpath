@@ -1,0 +1,167 @@
+id = "firewalls"
+title = "Firewalls"
+summary = "Decide which packets get in, with nftables, NAT and iptables."
+
+[[lessons]]
+id = "nft-basics"
+title = "Tables, chains and rules"
+intro = '''
+The kernel's packet filter is **netfilter**, and `nft` configures it. `ufw`, `firewalld` and Docker all end up writing rules like these.
+
+- A **table** holds chains. The `inet` family covers IPv4 and IPv6.
+- A **chain** hooks into a point on the packet's path: `input` (to this machine), `forward` (passing through) or `output` (from it)
+- A **rule** matches packets and gives a verdict: `accept`, `drop` or `reject`
+
+`outside COMMAND` runs a command from the other machine, `10.20.0.1`, so you can test your rules from the network's side. A practice web server listens on ports 8080 and 9000 here.
+'''
+[[lessons.exercises]]
+id = "nft-test-outside"
+title = "See it from outside"
+prompt = "Before you block anything, prove it works. From the other machine, fetch `http://10.20.0.10:8080/`."
+hints = ["Put `outside` in front of a `curl` command.", "`outside curl http://10.20.0.10:8080/`"]
+setup = '''/usr/local/sbin/lab-net-up; nft flush ruleset; for p in 8080 9000; do systemctl is-active -q demo-$p || systemd-run -q --unit=demo-$p --working-directory=/opt/lab/web python3 -m http.server $p; done; for i in $(seq 40); do ss -tln | grep -q ':8080 ' && ss -tln | grep -q ':9000 ' && break; sleep 0.1; done'''
+ran = '^outside\s+curl\s.*10\.20\.0\.10:8080'
+solution = "outside curl -s http://10.20.0.10:8080/"
+explain = "Always test before and after. Otherwise you can't tell a working rule from a service that was never up."
+
+[[lessons.exercises]]
+id = "nft-table-chain"
+title = "Create a table and a chain"
+prompt = "Create an `inet` table named `filter`, with a chain named `input` that hooks into input at priority 0 and accepts by default."
+hints = ["`sudo nft add table inet filter`", "The chain definition has braces and semicolons, so put it in single quotes: `sudo nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'`"]
+setup = "nft flush ruleset"
+check = '''nft -j list chain inet filter input | jq -e '.nftables[]|.chain?|select(.hook=="input" and .policy=="accept")' >/dev/null'''
+solution = "sudo nft add table inet filter\nsudo nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }'"
+explain = "Without the `hook` part, a chain sees no traffic until another chain jumps to it. Check your work with `sudo nft list ruleset`."
+
+[[lessons.exercises]]
+id = "nft-drop-port"
+title = "Block one port"
+prompt = "The table and chain from before are ready. Add a rule that **drops** TCP traffic to port `9000`. Port 8080 must keep working."
+hints = ["`tcp dport 9000 drop` is the rule.", "`sudo nft add rule inet filter input tcp dport 9000 drop`", "Test it with `outside curl -m 2 http://10.20.0.10:9000/`"]
+setup = '''/usr/local/sbin/lab-net-up; nft flush ruleset; for p in 8080 9000; do systemctl is-active -q demo-$p || systemd-run -q --unit=demo-$p --working-directory=/opt/lab/web python3 -m http.server $p; done; sleep 0.7; nft add table inet filter; nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }' '''
+check = '''O="nsenter --net=/run/netns/outside"; $O curl -sm 1 http://10.20.0.10:9000/ >/dev/null && { echo "Port 9000 still answers from outside."; exit 1; }
+$O curl -sm 2 http://10.20.0.10:8080/ >/dev/null || { echo "Port 8080 stopped working too."; exit 1; }'''
+solution = "sudo nft add rule inet filter input tcp dport 9000 drop"
+explain = "`drop` stays silent, so the client waits for a timeout. `reject` answers at once. Inside your own network, `reject` makes life easier for whoever is debugging."
+
+[[lessons]]
+id = "nft-stateful"
+title = "Default deny"
+intro = '''
+A real firewall blocks everything and then allows what you need. That works because netfilter tracks connections:
+
+- `ct state established,related accept` lets in replies to connections **you** started
+- `iif lo accept` lets the machine talk to itself
+- then one rule per service
+
+**Order matters.** The first matching verdict wins. On a remote server, allow SSH *before* you switch the policy to drop, or you lock yourself out.
+'''
+[[lessons.exercises]]
+id = "nft-default-deny"
+title = "Build a real ruleset"
+prompt = '''The table `inet filter` and chain `input` exist and are empty. Set them up so that:
+
+- loopback traffic is accepted
+- established and related traffic is accepted
+- TCP port **8080** is accepted
+- everything else is dropped by the chain's **policy**'''
+hints = ["Add the three accept rules first and change the policy last.", "`sudo nft add rule inet filter input iif lo accept` and `sudo nft add rule inet filter input ct state established,related accept`", "`sudo nft add rule inet filter input tcp dport 8080 accept`", "`sudo nft chain inet filter input '{ policy drop; }'`"]
+setup = '''/usr/local/sbin/lab-net-up; systemctl start lab-web; nft flush ruleset; for p in 8080 9000; do systemctl is-active -q demo-$p || systemd-run -q --unit=demo-$p --working-directory=/opt/lab/web python3 -m http.server $p; done; sleep 0.7; nft add table inet filter; nft add chain inet filter input '{ type filter hook input priority 0; policy accept; }' '''
+check = '''O="nsenter --net=/run/netns/outside"
+nft -j list chain inet filter input | jq -e '.nftables[]|.chain?|select(.policy=="drop")' >/dev/null || { echo "The chain's policy isn't drop yet."; exit 1; }
+curl -sm 1 http://127.0.0.1:9000/ >/dev/null || { echo "Loopback traffic is blocked."; exit 1; }
+curl -sm 1 http://10.20.0.1/ >/dev/null || { echo "Replies to your own connections are blocked."; exit 1; }
+$O curl -sm 1 http://10.20.0.10:8080/ >/dev/null || { echo "Port 8080 is blocked from outside."; exit 1; }
+$O curl -sm 1 http://10.20.0.10:9000/ >/dev/null && { echo "Port 9000 is still open from outside."; exit 1; }; true'''
+solution = '''sudo nft add rule inet filter input iif lo accept
+sudo nft add rule inet filter input ct state established,related accept
+sudo nft add rule inet filter input tcp dport 8080 accept
+sudo nft chain inet filter input '{ policy drop; }' '''
+explain = "The connection tracking rule is what makes this **stateful**. AWS security groups are stateful in the same way, while network ACLs aren't, which is why NACLs need rules for return traffic."
+
+[[lessons.exercises]]
+id = "nft-set-source"
+title = "Allow only some addresses"
+prompt = "The policy is `drop` here. Allow TCP port `9000` only from `10.20.0.1` and `10.20.0.7`, in a **single rule** using a set: `{ a, b }`."
+hints = ["`ip saddr` matches the source address.", "`sudo nft add rule inet filter input ip saddr '{ 10.20.0.1, 10.20.0.7 }' tcp dport 9000 accept`"]
+setup = '''/usr/local/sbin/lab-net-up; nft flush ruleset; systemctl is-active -q demo-9000 || systemd-run -q --unit=demo-9000 --working-directory=/opt/lab/web python3 -m http.server 9000; sleep 0.6; nft -f - <<'E'
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop
+    iif lo accept
+    ct state established,related accept
+  }
+}
+E'''
+check = '''nsenter --net=/run/netns/outside curl -sm 1 http://10.20.0.10:9000/ >/dev/null || { echo "10.20.0.1 can't reach port 9000 yet."; exit 1; }
+r=$(nft list chain inet filter input); grep -q 'policy drop' <<< "$r" || { echo "Keep the policy at drop."; exit 1; }
+grep -Eq 'ip saddr \{ ?10\.20\.0\.1, ?10\.20\.0\.7 ?\}.*dport 9000.*accept' <<< "$r" || { echo "Use one rule that limits the source to those two addresses."; exit 1; }'''
+solution = "sudo nft add rule inet filter input ip saddr '{ 10.20.0.1, 10.20.0.7 }' tcp dport 9000 accept"
+explain = "Sets are looked up by hash, so one with 10,000 addresses is about as quick as one with two. Ten thousand separate rules would not be."
+
+[[lessons.exercises]]
+id = "nft-persist"
+title = "Survive a reboot"
+prompt = "Rules disappear at reboot. Save the current ruleset to `/etc/nftables.conf` and enable the `nftables` service, which loads that file at boot."
+hints = ["`nft list ruleset` prints rules in the same format the file uses. Use `sudo tee`, not `>`.", "`sudo nft list ruleset | sudo tee /etc/nftables.conf`", "`sudo systemctl enable nftables`"]
+setup = '''systemctl disable nftables >/dev/null 2>&1; echo '# empty' > /etc/nftables.conf; nft flush ruleset; nft -f - <<'E'
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop
+    iif lo accept
+    ct state established,related accept
+    tcp dport 22 accept
+  }
+}
+E'''
+check = '''grep -q 'dport 22' /etc/nftables.conf || { echo "/etc/nftables.conf doesn't contain the rules."; exit 1; }
+nft -c -f /etc/nftables.conf || { echo "The file has a syntax error."; exit 1; }
+systemctl is-enabled -q nftables || { echo "The nftables service isn't enabled."; exit 1; }'''
+solution = "sudo nft list ruleset | sudo tee /etc/nftables.conf\nsudo systemctl enable nftables"
+explain = "Put `flush ruleset` on the first line of the real file, or each reload adds a second copy. `nft -c -f FILE` checks the syntax without applying it."
+
+[[lessons]]
+id = "nat-iptables"
+title = "NAT and iptables"
+intro = '''
+**NAT** rewrites addresses. *Destination* NAT forwards a port, and *source* NAT (masquerade) lets a private network share one address.
+
+**iptables** is the older tool. On current systems it writes to nftables underneath, but you will meet its syntax everywhere, including on Kubernetes nodes:
+
+- `sudo iptables -L -n -v` lists rules with counters
+- `-A` appends, `-I` inserts at the top, `-D` deletes
+- `-t nat` works on the NAT table
+'''
+[[lessons.exercises]]
+id = "nft-redirect"
+title = "Redirect a port"
+prompt = '''Send traffic that arrives on TCP port **80** to port **8080**. Table `ip nat` with a `prerouting` chain exists:
+
+`sudo nft list table ip nat`'''
+hints = ["The verdict is `redirect to :PORT`.", "`sudo nft add rule ip nat prerouting tcp dport 80 redirect to :8080`"]
+setup = '''/usr/local/sbin/lab-net-up; nft flush ruleset; systemctl is-active -q demo-8080 || systemd-run -q --unit=demo-8080 --working-directory=/opt/lab/web python3 -m http.server 8080; sleep 0.6; nft add table ip nat; nft add chain ip nat prerouting '{ type nat hook prerouting priority -100; }' '''
+check = '''nsenter --net=/run/netns/outside curl -sm 1 http://10.20.0.10:80/ >/dev/null || { echo "Port 80 doesn't answer from outside yet."; exit 1; }'''
+solution = "sudo nft add rule ip nat prerouting tcp dport 80 redirect to :8080\noutside curl -s http://10.20.0.10/"
+explain = "This lets an unprivileged program serve port 80. Requests from this machine itself skip `prerouting`, so `curl localhost` still fails. That confuses everybody once."
+
+[[lessons.exercises]]
+id = "iptables-drop"
+title = "The same idea in iptables"
+prompt = "Using `iptables`, drop TCP traffic to port `9000` arriving at this machine."
+hints = ["Pieces: `-A INPUT`, `-p tcp`, `--dport 9000`, `-j DROP`.", "`sudo iptables -A INPUT -p tcp --dport 9000 -j DROP`"]
+setup = "/usr/local/sbin/lab-net-up; nft flush ruleset; iptables -F"
+check = '''iptables -S INPUT | grep -Eq -- '-p tcp .*--dport 9000 -j DROP' '''
+solution = "sudo iptables -A INPUT -p tcp --dport 9000 -j DROP"
+explain = "Run `sudo nft list ruleset` and you will see your iptables rule there. On a Kubernetes node, leave the `KUBE-` chains alone, because the cluster rewrites them."
+
+[[lessons.exercises]]
+id = "iptables-order"
+title = "Fix the order"
+prompt = "Someone added a rule to allow port `8080`, but it doesn't work, because a DROP rule for all TCP comes first. Make 8080 reachable from outside **without removing** the DROP rule."
+hints = ["List with `sudo iptables -L INPUT -n --line-numbers`.", "`-I` puts a rule at the top.", "`sudo iptables -I INPUT -p tcp --dport 8080 -j ACCEPT`"]
+setup = '''/usr/local/sbin/lab-net-up; nft flush ruleset; iptables -F; systemctl is-active -q demo-8080 || systemd-run -q --unit=demo-8080 --working-directory=/opt/lab/web python3 -m http.server 8080; sleep 0.6; iptables -A INPUT -i eth0 -p tcp -j DROP; iptables -A INPUT -p tcp --dport 8080 -j ACCEPT'''
+check = '''iptables -S INPUT | grep -q -- '-i eth0 -p tcp -j DROP' || { echo "The DROP rule is gone. Put it back."; exit 1; }
+nsenter --net=/run/netns/outside curl -sm 1 http://10.20.0.10:8080/ >/dev/null || { echo "Port 8080 still doesn't answer from outside."; exit 1; }'''
+solution = "sudo iptables -I INPUT -p tcp --dport 8080 -j ACCEPT"
+explain = "Look at the packet counters in `iptables -L -v`. An ACCEPT rule stuck at 0 packets is one that something above it is shadowing."

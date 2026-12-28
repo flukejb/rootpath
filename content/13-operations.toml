@@ -1,0 +1,104 @@
+id = "operations"
+title = "Hardening and repair"
+summary = "Secure a server, then fix ones that are already broken."
+
+[[lessons]]
+id = "ssh"
+title = "SSH done properly"
+intro = '''
+SSH keys come in pairs. The **private** key stays with you. The **public** key goes in `~/.ssh/authorized_keys` on the server.
+
+Server settings live in `/etc/ssh/sshd_config`, and in files under `/etc/ssh/sshd_config.d/` that take priority over it. Test with `sudo sshd -t` before restarting, and keep a second session open while you change anything.
+'''
+[[lessons.exercises]]
+id = "ssh-keygen"
+title = "Create a key pair"
+prompt = "Create an **ed25519** key pair at `~/.ssh/lab_key`, with no passphrase just for this exercise."
+hints = ["`-t` is the type, `-f` the file, `-N ''` means an empty passphrase.", "`ssh-keygen -t ed25519 -f ~/.ssh/lab_key -N ''`"]
+setup = "rm -f $H/.ssh/lab_key*; install -d -m 700 -o student -g student $H/.ssh"
+check = '''ssh-keygen -l -f $H/.ssh/lab_key.pub | grep -q ED25519 && [ "$(stat -c %a $H/.ssh/lab_key)" = 600 ]'''
+solution = "ssh-keygen -t ed25519 -f ~/.ssh/lab_key -N ''"
+explain = "In real life, set a passphrase and let `ssh-agent` remember it. Only ever share the `.pub` file."
+
+[[lessons.exercises]]
+id = "ssh-login"
+title = "Log in with a key"
+prompt = "A key pair exists at `~/.ssh/lab_key` and SSH is running. Authorise the key for your own account, then run `ssh -i ~/.ssh/lab_key student@localhost true`."
+hints = ["Append the public key: `cat ~/.ssh/lab_key.pub >> ~/.ssh/authorized_keys`", "SSH ignores the file if others can write to it: `chmod 600 ~/.ssh/authorized_keys`"]
+setup = '''install -d -m 700 -o student -g student $H/.ssh; chmod 755 $H; rm -f $H/.ssh/authorized_keys $H/.ssh/known_hosts; [ -f $H/.ssh/lab_key ] || runuser -u student -- ssh-keygen -q -t ed25519 -f $H/.ssh/lab_key -N ''; rm -f /etc/ssh/sshd_config.d/*lab*; systemctl restart ssh; nft flush ruleset'''
+ran = '^ssh\s.*lab_key.*(localhost|127\.0\.0\.1|lab|10\.20\.0\.10)'
+check = '''runuser -u student -- ssh -i $H/.ssh/lab_key -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null student@localhost true || { echo "Key login doesn't work yet."; exit 1; }'''
+solution = "cat ~/.ssh/lab_key.pub >> ~/.ssh/authorized_keys\nchmod 600 ~/.ssh/authorized_keys\nssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/lab_key student@localhost true"
+explain = "`ssh-copy-id` does this for you on a remote server. If a key is refused, look at permissions first, then at `journalctl -u ssh`."
+
+[[lessons.exercises]]
+id = "sshd-harden"
+title = "Turn off password logins"
+prompt = "Create `/etc/ssh/sshd_config.d/00-lab.conf` that sets `PasswordAuthentication no` and `PermitRootLogin no`. Check the syntax, then restart `ssh`."
+hints = ["Write both lines with `printf '...\\n...\\n' | sudo tee FILE`, or use `sudo nano`.", "`sudo sshd -t && sudo systemctl restart ssh`", "`sudo sshd -T | grep -i password` shows the settings in effect."]
+setup = "rm -f /etc/ssh/sshd_config.d/*lab*; mkdir -p /run/sshd; systemctl restart ssh"
+ran = 'systemctl\s+(restart|reload|reload-or-restart|try-restart)\s+sshd?\b'
+check = '''mkdir -p /run/sshd; c=$(sshd -T); grep -qix 'passwordauthentication no' <<< "$c" || { echo "Password logins are still on."; exit 1; }
+grep -qix 'permitrootlogin no' <<< "$c" || { echo "Root login is still allowed."; exit 1; }; systemctl is-active -q ssh || { echo "ssh isn't running."; exit 1; }'''
+solution = "printf 'PasswordAuthentication no\\nPermitRootLogin no\\n' | sudo tee /etc/ssh/sshd_config.d/00-lab.conf\nsudo sshd -t && sudo systemctl restart ssh"
+explain = "For sshd the **first** value it reads wins, so a file named `00-` beats one named `50-cloud-init.conf`. People get caught by that on cloud images."
+
+[[lessons]]
+id = "incidents"
+title = "Incidents"
+intro = '''
+No new commands here, just broken things. Work the same way each time:
+
+1. What is the **exact** error? Check `systemctl status` and `journalctl -u NAME`.
+2. What does it need: a file, a port, permission, a network path?
+3. Test one idea at a time, and confirm the fix from the user's side.
+'''
+[[lessons.exercises]]
+id = "fix-port-conflict"
+title = "Incident: address already in use"
+prompt = "The service `shop` won't start. It needs port `8500`, which something else has taken. Find the service in the way, stop it and get `shop` running."
+hints = ["`journalctl -u shop -n 20` shows the error.", "`sudo ss -tlnp | grep 8500` shows the process. `systemctl status PID` tells you which service a PID belongs to.", "The culprit is `old-shop`: `sudo systemctl stop old-shop` and then `sudo systemctl start shop`"]
+setup = '''systemctl stop shop old-shop 2>/dev/null; for n in shop old-shop; do printf '[Unit]\nDescription=%s\nStartLimitIntervalSec=0\n[Service]\nWorkingDirectory=/opt/lab/web\nExecStart=/usr/bin/python3 -m http.server 8500\n' $n > /etc/systemd/system/$n.service; done; systemctl daemon-reload; systemctl start old-shop; for i in $(seq 40); do ss -tln | grep -q :8500 && break; sleep 0.1; done; systemctl start shop; sleep 0.6; true'''
+check = '''systemctl is-active -q shop || { echo "shop isn't running."; exit 1; }; sleep 0.4
+p=$(systemctl show -P MainPID shop); ss -tlnp | grep ':8500 ' | grep -q "pid=$p," || { echo "shop isn't the one answering on 8500."; exit 1; }'''
+solution = "sudo ss -tlnp | grep 8500\nsudo systemctl stop old-shop\nsudo systemctl start shop\nsleep 1"
+explain = "Stopping it isn't enough if `old-shop` is enabled, because it will win the race again at the next boot. `systemctl disable --now` settles it."
+
+[[lessons.exercises]]
+id = "fix-permission"
+title = "Incident: permission denied"
+prompt = "The `reports` service runs as user `reports` and has to write to `/var/lib/reports`. It fails. Fix it **without** running it as root and without making the folder writable by everyone."
+hints = ["`journalctl -u reports -n 20`, then `ls -ld /var/lib/reports`.", "The folder belongs to the wrong user.", "`sudo chown reports: /var/lib/reports` and then `sudo systemctl restart reports`"]
+setup = '''id reports >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin reports; systemctl stop reports 2>/dev/null; rm -rf /var/lib/reports; install -d -m 755 -o root -g root /var/lib/reports
+printf '[Unit]\nDescription=Reports\nStartLimitIntervalSec=0\n[Service]\nUser=reports\nExecStart=/bin/bash -c "echo ready > /var/lib/reports/state && exec sleep infinity"\n' > /etc/systemd/system/reports.service; systemctl daemon-reload; systemctl start reports; sleep 0.4; true'''
+check = '''[ "$(systemctl show -P User reports)" = reports ] || { echo "The service has to keep running as reports."; exit 1; }
+[ $(( 0$(stat -c %a /var/lib/reports) & 2 )) = 0 ] || { echo "Everyone can write to the folder now."; exit 1; }
+systemctl is-active -q reports && grep -q ready /var/lib/reports/state'''
+solution = "sudo chown reports: /var/lib/reports\nsudo systemctl restart reports\nsleep 1"
+explain = "`chmod 777` would have worked as well, and left a hole. Ask *who needs access*, and give it to them alone."
+
+[[lessons.exercises]]
+id = "fix-unreachable"
+title = "Incident: works locally, not from outside"
+prompt = "`curl http://localhost:8600/` works here, but `outside curl -m 2 http://10.20.0.10:8600/` doesn't. There are **two** separate causes. Fix both so it works from outside."
+hints = ["First, check which address it listens on: `sudo ss -tlnp | grep 8600`.", "Its options are in `/etc/default/portal`. Set `BIND=0.0.0.0` and restart `portal`.", "Second, look at the firewall: `sudo nft -a list ruleset`. The handle number lets you delete a rule: `sudo nft delete rule inet guard input handle N`"]
+setup = '''/usr/local/sbin/lab-net-up; echo BIND=127.0.0.1 > /etc/default/portal
+printf '[Unit]\nDescription=Portal\nStartLimitIntervalSec=0\n[Service]\nEnvironmentFile=/etc/default/portal\nWorkingDirectory=/opt/lab/web\nExecStart=/usr/bin/python3 -m http.server 8600 --bind ${BIND}\n' > /etc/systemd/system/portal.service; systemctl daemon-reload; systemctl restart portal
+nft flush ruleset; nft -f - <<'E'
+table inet guard {
+  chain input {
+    type filter hook input priority 0; policy accept
+    iif lo accept
+    tcp dport 8600 drop
+  }
+}
+E
+sleep 0.6'''
+check = '''l=$(ss -tln | grep ':8600 '); grep -q '127.0.0.1:8600' <<< "$l" && { echo "It still listens only on 127.0.0.1."; exit 1; }
+nsenter --net=/run/netns/outside curl -sm 2 http://10.20.0.10:8600/ >/dev/null || { echo "It listens on the network now, but packets from outside don't get through."; exit 1; }'''
+solution = '''echo BIND=0.0.0.0 | sudo tee /etc/default/portal
+sudo systemctl restart portal
+sudo nft delete rule inet guard input handle $(sudo nft -a list chain inet guard input | awk '/dport 8600/{print $NF}')
+sleep 1
+outside curl -sm 2 http://10.20.0.10:8600/'''
+explain = "Listening address, host firewall, then network firewall, in that order. In AWS the third is the security group. Fixing one and seeing no change doesn't mean you were wrong. There may be another one behind it."

@@ -1,0 +1,116 @@
+id = "storage"
+title = "Storage and filesystems"
+summary = "Disk space, archives, filesystems and mounts."
+
+[[lessons]]
+id = "space"
+title = "Where did the space go?"
+intro = '''
+- `df -h` shows how full each **filesystem** is
+- `du -sh FOLDER` adds up the size of a folder
+- `du -h --max-depth=1 | sort -h` finds the biggest one
+- `df -i` shows **inodes**. A disk can run out of those while it still has free space.
+'''
+[[lessons.exercises]]
+id = "df-human"
+title = "Check free space"
+prompt = "Show how full the filesystems are, in human-readable units."
+hints = ["`df -h`"]
+ran = '^df\s+(.*\s)?(-\w*[hH]|--human-readable|--si)'
+solution = "df -h"
+explain = "This is the first thing to check when a server acts strangely. A full disk breaks logins, databases and even `sudo`."
+
+[[lessons.exercises]]
+id = "du-biggest"
+title = "Find the biggest folder"
+prompt = "Which folder directly inside `/srv/files` uses the most space?"
+hints = ["`du -sh /srv/files/*` sums each one.", "`du -sh /srv/files/* | sort -h`"]
+setup = '''rm -rf /srv/files; mkdir -p /srv/files/{music,video,docs,cache/tmp/deep}; head -c 1M /dev/urandom > /srv/files/music/a; head -c 2M /dev/urandom > /srv/files/video/a; head -c 9M /dev/urandom > /srv/files/cache/tmp/deep/blob; echo x > /srv/files/docs/a; chmod -R a+rX /srv/files'''
+answer = "echo cache; echo /srv/files/cache; echo /srv/files/cache/"
+solution = "du -sh /srv/files/* | sort -h"
+explain = "Repeat it one level down until you reach the culprit. `ls -l` won't help, because it shows a folder's own size and not its contents."
+
+[[lessons]]
+id = "archives"
+title = "Archives"
+intro = '''
+`tar` bundles a folder into one file.
+
+- `tar -czf out.tar.gz folder/` **c**reates, **z**ips, to a **f**ile
+- `tar -tzf file.tar.gz` lists the contents
+- `tar -xzf file.tar.gz -C where/` e**x**tracts to a folder
+'''
+[[lessons.exercises]]
+id = "tar-create"
+title = "Pack a folder"
+prompt = "Pack the folder `~/website` into `~/website.tar.gz`. The paths inside should start with `website/`, not `home/`."
+hints = ["`-C FOLDER` changes to a folder first.", "`tar -czf ~/website.tar.gz -C ~ website`"]
+setup = '''rm -rf $H/website $H/website.tar.gz; mkdir -p $H/website/img; echo hi > $H/website/index.html; echo x > $H/website/img/logo.svg; chown -R student: $H/website'''
+check = '''cd /tmp; l=$(tar -tzf $H/website.tar.gz) || { echo "There is no valid gzipped tar there yet."; exit 1; }
+grep -qE '^(\./)?website/img/logo.svg$' <<< "$l" || { echo "Paths inside look like: $(head -1 <<< "$l")"; exit 1; }'''
+solution = "tar -czf ~/website.tar.gz -C ~ website"
+explain = "Always list an archive with `-t` before extracting it. A badly made one can scatter files all over your current folder."
+
+[[lessons.exercises]]
+id = "tar-extract-one"
+title = "Restore one file"
+prompt = "Restore only `etc/app.conf` from `/var/backups/etc.tar.gz` into `~/restore/`."
+hints = ["Name the file you want at the end of the command.", "`tar -xzf /var/backups/etc.tar.gz -C ~/restore etc/app.conf`"]
+setup = '''t=$(mktemp -d); mkdir $t/etc; echo mode=prod > $t/etc/app.conf; echo x > $t/etc/other.conf; tar -czf /var/backups/etc.tar.gz -C $t etc; rm -rf $t $H/restore; mkdir $H/restore; chown student: $H/restore'''
+check = '''grep -q mode=prod $H/restore/etc/app.conf && [ ! -e $H/restore/etc/other.conf ]'''
+solution = "tar -xzf /var/backups/etc.tar.gz -C ~/restore etc/app.conf"
+explain = "Restoring to a side folder first lets you `diff` it against the live file before replacing anything."
+
+[[lessons]]
+id = "filesystems"
+title = "Filesystems and mounts"
+intro = '''
+Before you can use a disk, it needs a **filesystem** (`mkfs`), and that has to be **mounted** on a folder (`mount`). `/etc/fstab` lists what is mounted at boot.
+
+- `lsblk` shows disks and partitions
+- `findmnt` shows what is mounted where
+
+You will practise on an image file. The commands are the same for a real disk like `/dev/sdb1`, except that `mkfs` there **erases it**.
+'''
+[[lessons.exercises]]
+id = "mkfs-image"
+title = "Make a filesystem"
+prompt = "`~/disk.img` is an empty 32 MB file. Create an **ext4** filesystem in it with the label `data`."
+hints = ["`mkfs.ext4` has a `-L` option for the label.", "`mkfs.ext4 -L data ~/disk.img`"]
+setup = "rm -f $H/disk.img; truncate -s 32M $H/disk.img; chown student: $H/disk.img"
+check = '''b=$(blkid -p -o export $H/disk.img); grep -q TYPE=ext4 <<< "$b" || { echo "There is no ext4 filesystem in it yet."; exit 1; }
+grep -qx LABEL=data <<< "$b" || { echo "It is ext4, but the label isn't data."; exit 1; }'''
+solution = "mkfs.ext4 -L data ~/disk.img"
+explain = "Disk names like `/dev/sdb` can change between boots. Labels and UUIDs don't, so mount by those."
+
+[[lessons.exercises]]
+id = "fsck-image"
+title = "Check a filesystem"
+prompt = "Run a full check of `~/disk2.img` with `e2fsck`, even though it is marked clean."
+hints = ["`-f` forces a check.", "`e2fsck -f ~/disk2.img`"]
+setup = "rm -f $H/disk2.img; truncate -s 16M $H/disk2.img; mkfs.ext4 -q $H/disk2.img; chown student: $H/disk2.img"
+ran = '^(sudo\s+)?(e2fsck|fsck(\.ext4)?)\s+.*-\w*f.*disk2\.img'
+solution = "e2fsck -f ~/disk2.img"
+explain = "Never run this on a mounted filesystem, because it can cause the damage it is meant to repair."
+
+[[lessons.exercises]]
+id = "mount-tmpfs"
+title = "Mount something"
+prompt = "Mount a **tmpfs** (a filesystem that lives in memory) of at most 16 MB on `/mnt/scratch`."
+hints = ["`mount -t TYPE -o OPTIONS SOURCE FOLDER`. The size option is `size=16m`.", "`sudo mount -t tmpfs -o size=16m tmpfs /mnt/scratch`"]
+setup = "umount /mnt/scratch 2>/dev/null; mkdir -p /mnt/scratch"
+check = '''o=$(findmnt -no FSTYPE,OPTIONS /mnt/scratch) || { echo "Nothing is mounted on /mnt/scratch."; exit 1; }
+[[ $o == tmpfs* && $o == *size=16384k* ]] || { echo "It is mounted, but not as a 16 MB tmpfs."; exit 1; }'''
+solution = "sudo mount -t tmpfs -o size=16m tmpfs /mnt/scratch"
+explain = "Mounting hides whatever was in the folder until you `umount` it. Nothing is deleted. `/run` and often `/tmp` are tmpfs too."
+
+[[lessons.exercises]]
+id = "fstab-line"
+title = "Mount it at every boot"
+prompt = "Add a line to `/etc/fstab` that mounts a tmpfs on `/mnt/ram` with options `size=8m,nofail`. Then test it with `sudo mount /mnt/ram`."
+hints = ["The fields are: source, folder, type, options, dump, pass.", "`echo 'tmpfs /mnt/ram tmpfs size=8m,nofail 0 0' | sudo tee -a /etc/fstab`"]
+setup = "umount /mnt/ram 2>/dev/null; mkdir -p /mnt/ram; touch /etc/fstab; sed -i '\\#/mnt/ram#d' /etc/fstab"
+check = '''findmnt --fstab -no OPTIONS /mnt/ram | grep -q nofail || { echo "fstab has no line for /mnt/ram with nofail."; exit 1; }
+findmnt -M /mnt/ram >/dev/null || { echo "The line is there. Now mount it."; exit 1; }'''
+solution = "echo 'tmpfs /mnt/ram tmpfs size=8m,nofail 0 0' | sudo tee -a /etc/fstab\nsudo mount /mnt/ram"
+explain = "A bad fstab line can stop a server from booting. Test with `mount` before you reboot, and use `nofail` for anything that isn't essential."

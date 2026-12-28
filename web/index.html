@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{APP_NAME}}</title>
+<link rel="icon" href="/web/icon.svg">
+<link rel="stylesheet" href="/web/vendor/xterm.css">
+<link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="brand" href="#/">{{APP_NAME}}</a>
+  <nav class="crumb" id="crumb" aria-label="Where you are"></nav>
+  <div class="total" id="total"></div>
+</header>
+<main id="main" class="home">
+  <section id="map" class="map" aria-label="Levels"></section>
+  <section id="sheet" class="sheet" aria-label="Exercise"></section>
+  <div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Resize panes" tabindex="0"></div>
+  <section class="machine" aria-label="Practice machine">
+    <div class="machine-bar">
+      <span id="lamp" class="lamp"></span><span id="lampText">Connecting</span>
+      <button id="reset" class="quiet">Reset machine</button>
+    </div>
+    <div class="screen"><div id="term"></div><div id="cover" class="cover" hidden></div></div>
+  </section>
+</main>
+<dialog id="ask"><form method="dialog"><h2></h2><p></p>
+  <menu><button value="no">Cancel</button><button value="yes" class="primary"></button></menu></form></dialog>
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>

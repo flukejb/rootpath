@@ -1,0 +1,12 @@
+#!/bin/bash
+# Checks what is needed, then starts the web app on http://localhost:4600
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+need() { echo "$1" >&2; exit 1; }
+[ "$(id -u)" != 0 ] || need "Run this as your normal user, not with sudo."
+command -v podman >/dev/null || need "Podman is missing. On Ubuntu: sudo apt install podman python3-aiohttp"
+python=${PYTHON:-python3}
+[ -x .venv/bin/python ] && python=.venv/bin/python
+"$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))' || need "Python 3.11 or newer is needed."
+"$python" -c 'import aiohttp' 2>/dev/null || need "aiohttp is missing. On Ubuntu: sudo apt install python3-aiohttp"
+exec "$python" -m server

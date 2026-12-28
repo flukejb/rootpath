@@ -1,0 +1,128 @@
+id = "text"
+title = "Reading and searching"
+summary = "Look inside files, find the line that matters, and find the file it is in."
+
+[[lessons]]
+id = "reading"
+title = "Reading files"
+intro = '''
+- `cat` prints a whole file
+- `head` and `tail` print the start or the end
+- `less` lets you scroll, and quits with `q`
+- `wc -l` counts lines
+
+`tail -f` keeps printing as a log grows. Stop it with Ctrl+C.
+'''
+[[lessons.exercises]]
+id = "os-release"
+title = "Which Linux is this?"
+prompt = "Print `/etc/os-release` and find `VERSION_ID`. What is its value?"
+hints = ["`cat /etc/os-release`"]
+answer = ". /etc/os-release; echo $VERSION_ID; echo \"\\\"$VERSION_ID\\\"\""
+solution = "cat /etc/os-release"
+explain = "Nearly every distribution has this file, which makes it the first thing to check on a machine you have never seen."
+
+[[lessons.exercises]]
+id = "tail-log"
+title = "The latest entries"
+prompt = "Show the last **5** lines of `~/server.log`."
+hints = ["`tail` shows 10 by default. `-n` changes that.", "`tail -n 5 ~/server.log`"]
+setup = '''for i in $(seq 1 400); do echo "2026-01-10 10:$((i/60)):$((i%60)) request $i ok"; done > $H/server.log; chown student: $H/server.log'''
+ran = '^tail\s+(-n\s*5|-5|--lines=5)\s+\S*server\.log$'
+solution = "tail -n 5 ~/server.log"
+explain = "New log lines go at the end, so `tail` is where most troubleshooting starts."
+
+[[lessons.exercises]]
+id = "wc-lines"
+title = "Count the lines"
+prompt = "How many lines does `/etc/services` have?"
+hints = ["`wc` counts lines, words and bytes. `-l` keeps just lines."]
+setup = "[ -f /etc/services ] || seq -f 'svc%g' 317 > /etc/services"
+answer = "wc -l < /etc/services"
+solution = "wc -l /etc/services"
+explain = "`/etc/services` maps port numbers to names. It is why some tools print `https` where you expected 443."
+
+[[lessons]]
+id = "grep"
+title = "Searching with grep"
+intro = '''
+`grep PATTERN file` prints the lines that match. The options you will use most:
+
+- `-i` ignores case
+- `-n` shows line numbers
+- `-r` searches a whole folder
+- `-v` inverts, showing lines that do **not** match
+- `-c` counts
+- `-E` turns on extended patterns such as `a|b`
+'''
+[[lessons.exercises]]
+id = "grep-errors"
+title = "Count the errors"
+prompt = "How many lines in `~/api.log` contain `ERROR`?"
+hints = ["`grep -c` counts matching lines."]
+setup = '''for i in $(seq 1 300); do if ((i%23==0)); then echo "10:$i ERROR db timeout id=$i"; elif ((i%7==0)); then echo "10:$i WARN slow id=$i"; else echo "10:$i INFO ok id=$i"; fi; done > $H/api.log; chown student: $H/api.log'''
+answer = "grep -c ERROR $H/api.log"
+solution = "grep -c ERROR ~/api.log"
+explain = "`grep` also reports through its exit code: 0 when it found something, 1 when it did not. Scripts rely on that."
+
+[[lessons.exercises]]
+id = "grep-recursive"
+title = "Which file sets it?"
+prompt = "One file under `~/etc-copy` sets `max_connections`. Search the whole folder. What is the file's name?"
+hints = ["`grep -r` searches a folder. Adding `-l` prints only file names.", "`grep -rl max_connections ~/etc-copy`"]
+setup = '''rm -rf $H/etc-copy; mkdir -p $H/etc-copy/{web,db/conf.d,cache}; echo listen=80 > $H/etc-copy/web/site.conf; echo ttl=60 > $H/etc-copy/cache/main.conf; echo "max_connections = 200" > $H/etc-copy/db/conf.d/20-tuning.conf; echo data=/srv > $H/etc-copy/db/main.conf; chown -R student: $H/etc-copy'''
+answer = "f=$(grep -rl max_connections $H/etc-copy); echo $f; basename $f; echo db/conf.d/20-tuning.conf; echo '~/etc-copy/db/conf.d/20-tuning.conf'"
+solution = "grep -rl max_connections ~/etc-copy"
+explain = "This is the quickest way to answer \"where on earth is this setting coming from?\" On a real system, run it on `/etc` with `sudo`."
+
+[[lessons.exercises]]
+id = "grep-config"
+title = "Only the lines that count"
+prompt = "Print `~/sshd_sample` without comment lines (starting with `#`) and without blank lines."
+hints = ["`-v` inverts the match. `^` is the start of a line and `$` is the end, so `^$` is a blank line.", "`grep -Ev '^#|^$' ~/sshd_sample`"]
+setup = '''printf '# Sample\n\nPort 22\n# comment\nPermitRootLogin no\n\nX11Forwarding no\n' > $H/sshd_sample; chown student: $H/sshd_sample'''
+ran = '''^(grep|egrep)\s.*-\w*v.*\^.*sshd_sample'''
+solution = "grep -Ev '^#|^$' ~/sshd_sample"
+explain = "A 120-line config file often holds five real settings. This shows you those five."
+
+[[lessons]]
+id = "find"
+title = "Finding files"
+intro = '''
+`find WHERE TESTS` walks a folder tree and prints what passes the tests:
+
+- `-name '*.log'` matches the name. Quote it, so the shell doesn't expand it first.
+- `-type f` files only, `-type d` folders only
+- `-size +10M` bigger than 10 MB
+- `-mtime -1` changed in the last day
+- `-exec CMD {} +` runs a command on the results
+'''
+[[lessons.exercises]]
+id = "find-name"
+title = "Find by name"
+prompt = "Find every file ending in `.conf` under `/etc`."
+hints = ["Put quotes around the pattern.", "`find /etc -name '*.conf'`. Ignore any \"Permission denied\" lines."]
+ran = '''find\s+/etc/?\s.*-name\s+(['"]\*\.conf['"]|\\\*\.conf)'''
+any_exit = true
+solution = "find /etc -name '*.conf'"
+explain = "The \"Permission denied\" lines are folders you may not read. `sudo` avoids them, and `2>/dev/null` hides them. That second trick is in the next level."
+
+[[lessons.exercises]]
+id = "find-big"
+title = "Find what is eating the disk"
+prompt = "One file under `/var/tmp/data` is larger than 5 MB. What is its name?"
+hints = ["`-size +5M`", "`find /var/tmp/data -type f -size +5M`"]
+setup = '''rm -rf /var/tmp/data; mkdir -p /var/tmp/data/{a,b,c}/x; for d in a b c; do head -c 200K /dev/zero > /var/tmp/data/$d/x/small-$d.bin; done; head -c 8M /dev/zero > /var/tmp/data/b/x/core.4121; chmod -R a+rX /var/tmp/data'''
+answer = "echo core.4121; echo /var/tmp/data/b/x/core.4121"
+solution = "find /var/tmp/data -type f -size +5M"
+explain = "Add `-exec ls -lh {} +` to see the sizes too. A `core` file is a memory dump left behind by a crashed program."
+
+[[lessons.exercises]]
+id = "find-delete-old"
+title = "Clean up old files"
+prompt = "In `~/backups`, delete only the files older than **30 days**. List them first, then delete them."
+hints = ["`-mtime +30` means last changed more than 30 days ago.", "`find ~/backups -type f -mtime +30` to look, then add `-delete` at the end."]
+setup = '''rm -rf $H/backups; mkdir $H/backups; cd $H/backups; for d in 2 10 29 45 60 90; do touch -d "$d days ago" db-$d.sql; done; chown -R student: .'''
+check = '''cd $H/backups; [ "$(ls -v | xargs)" = "db-2.sql db-10.sql db-29.sql" ]'''
+solution = "find ~/backups -type f -mtime +30\nfind ~/backups -type f -mtime +30 -delete"
+explain = "Order matters. `find -delete -mtime +30` deletes everything, because the tests run left to right."

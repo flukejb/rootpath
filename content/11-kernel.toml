@@ -1,0 +1,124 @@
+id = "kernel"
+title = "The kernel"
+summary = "Talk to the kernel, tune it, and see how containers are made from its parts."
+
+[[lessons]]
+id = "talking"
+title = "Talking to the kernel"
+intro = '''
+The **kernel** controls the hardware, memory and processes. Programs ask it for things through **system calls**, and it shows its state as files:
+
+- `/proc` covers processes and kernel state
+- `/sys` covers devices and drivers
+
+These files aren't on any disk. The kernel makes up their contents when you read them.
+'''
+[[lessons.exercises]]
+id = "uname-r"
+title = "Which kernel?"
+prompt = "What kernel **release** is running?"
+hints = ["`uname -r`"]
+answer = "uname -r"
+solution = "uname -r"
+explain = "The lab is a container, so it shares this kernel with your laptop. Containers have their own files and processes but never their own kernel."
+
+[[lessons.exercises]]
+id = "meminfo"
+title = "Ask about memory"
+prompt = "Read `/proc/meminfo`. What is the `MemTotal` number, in kB?"
+hints = ["`grep MemTotal /proc/meminfo`"]
+answer = "awk '/MemTotal/{print $2; print $2 \" kB\"}' /proc/meminfo"
+solution = "grep MemTotal /proc/meminfo"
+explain = "`free -h` reads this same file. Look at **MemAvailable**, not MemFree: Linux uses spare memory as cache and gives it back when needed."
+
+[[lessons.exercises]]
+id = "strace-open"
+title = "Watch system calls"
+prompt = "Use `strace` to show only the `openat` calls that `cat /etc/hostname` makes."
+hints = ["`-e trace=NAME` filters.", "`strace -e trace=openat cat /etc/hostname`"]
+ran = '^strace\s.*openat.*\scat\s+/etc/hostname'
+solution = "strace -e trace=openat cat /etc/hostname"
+explain = "When a program fails without a useful message, `strace` shows which file it looked for or which call was denied. `strace -f -p PID` attaches to one already running."
+
+[[lessons]]
+id = "tuning"
+title = "Tuning with sysctl"
+intro = '''
+Kernel settings live under `/proc/sys`, and `sysctl` reads and writes them. `net.ipv4.ip_forward` is the file `/proc/sys/net/ipv4/ip_forward`.
+
+- `sysctl NAME` reads
+- `sudo sysctl -w NAME=VALUE` changes it **until reboot**
+- a file in `/etc/sysctl.d/` makes it permanent, and `sudo sysctl -p FILE` loads it
+
+Kernel **modules** are pieces of the kernel loaded on demand. `lsmod` lists them and `modinfo NAME` describes one.
+'''
+[[lessons.exercises]]
+id = "sysctl-write"
+title = "Turn on forwarding"
+prompt = "Allow this machine to forward packets, like a router: set `net.ipv4.ip_forward` to `1`."
+hints = ["`sudo sysctl -w net.ipv4.ip_forward=1`"]
+setup = "sysctl -qw net.ipv4.ip_forward=0"
+check = '[ "$(cat /proc/sys/net/ipv4/ip_forward)" = 1 ]'
+solution = "sudo sysctl -w net.ipv4.ip_forward=1"
+explain = "VPN servers, NAT gateways and Kubernetes nodes all need this. It is a per-network-namespace setting, so you changed it only for the lab."
+
+[[lessons.exercises]]
+id = "sysctl-persist"
+title = "Make it permanent"
+prompt = "Create `/etc/sysctl.d/90-lab.conf` that sets `net.ipv4.conf.all.rp_filter` to `1`, and load it."
+hints = ["The file holds lines like `name = value`.", "`echo 'net.ipv4.conf.all.rp_filter = 1' | sudo tee /etc/sysctl.d/90-lab.conf`", "`sudo sysctl -p /etc/sysctl.d/90-lab.conf`"]
+setup = "rm -f /etc/sysctl.d/90-lab.conf; sysctl -qw net.ipv4.conf.all.rp_filter=0"
+check = '''grep -Eq '^\s*net[./]ipv4[./]conf[./]all[./]rp_filter\s*=\s*1\s*$' /etc/sysctl.d/90-lab.conf || { echo "The file is missing or doesn't set it to 1."; exit 1; }
+[ "$(cat /proc/sys/net/ipv4/conf/all/rp_filter)" = 1 ] || { echo "The file is right. Now load it."; exit 1; }'''
+solution = "echo 'net.ipv4.conf.all.rp_filter = 1' | sudo tee /etc/sysctl.d/90-lab.conf\nsudo sysctl -p /etc/sysctl.d/90-lab.conf"
+explain = "Reverse path filtering drops packets whose source address couldn't have come from that direction, which blocks simple spoofing."
+
+[[lessons]]
+id = "containers"
+title = "Namespaces, cgroups, capabilities"
+intro = '''
+There is no "container" in the kernel. Container tools combine three features:
+
+- **Namespaces** limit what a process can *see*: its own PIDs, network, mounts, hostname
+- **cgroups** limit what it can *use*: memory, CPU, number of processes
+- **Capabilities** split root's power into pieces, such as `cap_net_bind_service` for using ports below 1024
+'''
+[[lessons.exercises]]
+id = "unshare-uts"
+title = "Make a namespace"
+prompt = "Start a program in its own **UTS** namespace (the one that holds the hostname), and change the hostname only there. Run: `sudo unshare --uts bash -c 'hostname inner; hostname'`. Then run `hostname` to see that yours didn't change."
+hints = ["Run the two commands one after the other."]
+ran = 'unshare\s+(.*\s)?(-\w*u\w*|--uts)\b'
+check = '''awk -F'\t' '$1==0 && $4 ~ /^hostname *$/ {f=1} END {exit !f}' /var/lib/lab/history || { echo "Now run hostname on its own."; exit 1; }'''
+solution = "sudo unshare --uts bash -c 'hostname inner; hostname'\nhostname"
+explain = "Add `--net --pid --mount --fork` and you are most of the way to a container. `lsns` lists the namespaces in use."
+
+[[lessons.exercises]]
+id = "netns-look"
+title = "An empty network"
+prompt = "Run `ip link` inside a brand new **network** namespace. How many interfaces does it have?"
+hints = ["`sudo unshare --net ip link`"]
+answer = "echo 1; echo one"
+solution = "sudo unshare --net ip link"
+explain = "Only `lo`, and it is down. Docker, Podman and Kubernetes start from exactly this and add a virtual cable. The `web.lab` machine here is one of these too."
+
+[[lessons.exercises]]
+id = "setcap-port"
+title = "A port below 1024, without root"
+prompt = "`~/tinyweb` is a copy of Python. Give it only the capability `cap_net_bind_service`, so it can listen on low ports without running as root."
+hints = ["`setcap 'CAPABILITY=+ep' FILE`", "`sudo setcap 'cap_net_bind_service=+ep' ~/tinyweb`"]
+setup = "rm -f $H/tinyweb; cp $(readlink -f /usr/bin/python3) $H/tinyweb; chown student: $H/tinyweb"
+check = '''c=$(getcap $H/tinyweb); [[ $c == *cap_net_bind_service* ]] || { echo "It has no such capability yet."; exit 1; }; [[ $c =~ cap_net_bind_service[=+]+[eip]*e ]] && [[ $c != *,* ]]'''
+solution = "sudo setcap 'cap_net_bind_service=+ep' ~/tinyweb\ngetcap ~/tinyweb"
+explain = "If this program is broken into, the attacker can open low ports and nothing more. As root, they would have had everything."
+
+[[lessons.exercises]]
+id = "cgroup-limit"
+title = "Limit memory"
+prompt = "Use `systemd-run` to start `sleep 500` as a background service named `capped`, with a memory limit of **50M**."
+hints = ["Set properties with `-p NAME=VALUE`. The property is `MemoryMax`.", "`sudo systemd-run --unit=capped -p MemoryMax=50M sleep 500`"]
+setup = "systemctl stop capped 2>/dev/null; systemctl reset-failed capped 2>/dev/null; true"
+check = '''systemctl is-active -q capped || { echo "There is no running unit named capped."; exit 1; }
+[ "$(systemctl show -P MemoryMax capped)" = 52428800 ] || { echo "MemoryMax is $(systemctl show -P MemoryMax capped)."; exit 1; }'''
+solution = "sudo systemd-run --unit=capped -p MemoryMax=50M sleep 500"
+explain = "Go over the limit and the kernel's OOM killer ends the process. Kubernetes memory limits are this same mechanism, and `OOMKilled` is what you see when it fires."

@@ -1,0 +1,16 @@
+#!/bin/bash
+# Builds a pretend network: this machine is 10.20.0.10, and a second
+# "outside" machine at 10.20.0.1 lives in its own network namespace.
+set -e
+ip netns list | grep -qw outside || ip netns add outside 2>/dev/null || true
+[ -e /run/netns/outside ]
+if ! ip link show eth0 >/dev/null 2>&1; then
+  ip link add eth0 type veth peer name eth0 netns outside
+fi
+O="nsenter --net=/run/netns/outside"
+ip addr replace 10.20.0.10/24 dev eth0
+ip link set eth0 up
+$O ip link set lo up
+$O ip addr replace 10.20.0.1/24 dev eth0
+$O ip link set eth0 up
+ip route replace default via 10.20.0.1
