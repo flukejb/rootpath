@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .DS_Store
 *.db
+.terraform/
+*.tfstate*
+*.tfvars
+deploy/aws/.terraform.lock.hcl

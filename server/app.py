@@ -20,10 +20,11 @@ CSP = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' dat
 async def guard(request, handler):
     """This page hands out a shell, so only accept requests from the page itself."""
     host = urlsplit(f"//{request.host}").hostname
-    if host not in LOCAL_NAMES:
+    if host not in LOCAL_NAMES and not config.BEHIND_PROXY:
         raise web.HTTPForbidden(text="Open this app through localhost.")
     origin = request.headers.get("Origin")
-    if origin and origin != f"http://{request.host}":
+    scheme = "https" if config.BEHIND_PROXY else "http"
+    if origin and origin != f"{scheme}://{request.host}":
         raise web.HTTPForbidden(text="Cross-site request refused.")
     changes = request.method not in ("GET", "HEAD") or request.path.startswith("/ws/")
     if changes and not origin:
