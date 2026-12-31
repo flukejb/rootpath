@@ -1,6 +1,6 @@
 # RootPath on AWS
 
-A Terraform module that runs RootPath on one small private server behind CloudFront, with HTTPS and a login. About **$7.50 a month** in us-west-2 with a domain, or $7 without one.
+A Terraform module that runs RootPath on one small private server behind CloudFront, with HTTPS and a login. About **$7.50 a month** in us-east-1 with a domain, or $7 without one.
 
 ```
 browser ── HTTPS + login ── CloudFront ── private link ── server (no public address)
@@ -18,6 +18,8 @@ Your Terraform needs a VPC with:
 - a private dual-stack subnet with outbound IPv6, through an egress-only internet gateway
 - an S3 gateway endpoint on that subnet's route table
 - an EC2 Instance Connect Endpoint, for SSH
+
+In us-east-1, keep the subnet out of zone `use1-az3`, where CloudFront can't connect to private servers.
 
 ```hcl
 provider "aws" {
