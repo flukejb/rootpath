@@ -1,0 +1,93 @@
+#!/bin/bash
+# On the Mac: keep http://localhost:4600 connected to the laptop, over SSH.
+#   deploy/mac-tunnel install SSH-NAME | uninstall | status
+# Written for the bash 3.2 that macOS ships.
+set -euo pipefail
+label=local.rootpath.tunnel
+file=$HOME/Library/LaunchAgents/$label.plist
+log=$HOME/Library/Logs/rootpath-tunnel.log
+port=${LAB_PORT:-4600}
+domain=gui/$(id -u)
+fail() { echo "$1" >&2; exit 1; }
+[ "$(uname)" = Darwin ] || fail "This one runs on the Mac. On the laptop, use deploy/service."
+
+stop() {
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    launchctl print "$domain/$label" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+}
+
+# A background connection can't ask for a passphrase, so put it in the keychain once.
+unlock_keys() {
+  ssh -G "$1" | sed -n 's/^identityfile //p' | while read -r key; do
+    # shellcheck disable=SC2088  # ssh prints the tilde as it is
+    case $key in "~/"*) key=$HOME/${key#"~/"} ;; esac
+    [ -f "$key" ] || continue
+    if ! ssh-keygen -y -P "" -f "$key" >/dev/null 2>&1; then
+      echo "Your key $key has a passphrase. Enter it once to store it in your Mac's keychain."
+      /usr/bin/ssh-add --apple-use-keychain "$key" </dev/tty || return 1
+    fi
+  done
+}
+
+install() {
+  host=${1:-}
+  [ -n "$host" ] || fail "Which computer? For example: deploy/mac-tunnel install beamanet"
+  case $host in -*|*[!A-Za-z0-9._@-]*) fail "That doesn't look like an SSH name: $host" ;; esac
+  stop
+  if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+    fail "Something on this Mac already uses port $port. If a tunnel is open in a Terminal window, stop it with Ctrl+C and try again."
+  fi
+  unlock_keys "$host" || fail "The passphrase wasn't stored, so nothing was installed."
+  /usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" true || fail "Can't log in to $host without typing a password, so nothing was installed.
+If you normally type the account password, set up a key first: ssh-copy-id $host"
+  mkdir -p "$(dirname "$file")" "$(dirname "$log")"
+  cat > "$file" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/ssh</string><string>-N</string>
+    <string>-o</string><string>UseKeychain=yes</string>
+    <string>-o</string><string>AddKeysToAgent=yes</string>
+    <string>-o</string><string>ExitOnForwardFailure=yes</string>
+    <string>-o</string><string>ConnectTimeout=10</string>
+    <string>-o</string><string>ServerAliveInterval=15</string>
+    <string>-o</string><string>ServerAliveCountMax=3</string>
+    <string>-o</string><string>ControlMaster=no</string>
+    <string>-o</string><string>ControlPath=none</string>
+    <string>-L</string><string>127.0.0.1:$port:127.0.0.1:$port</string>
+    <string>$host</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardErrorPath</key><string>$log</string>
+</dict></plist>
+PLIST
+  : > "$log"
+  launchctl bootstrap "$domain" "$file"
+  for _ in $(seq 1 40); do
+    if curl -fs -m 2 -o /dev/null "http://localhost:$port/"; then
+      echo "Connected. Bookmark http://localhost:$port"
+      return
+    fi
+    sleep 0.5
+  done
+  echo "The tunnel is installed, but RootPath doesn't answer yet." >&2
+  echo "On the laptop, check: deploy/service status" >&2
+  [ ! -s "$log" ] || tail -5 "$log" >&2
+  exit 1
+}
+
+case ${1:-} in
+  install) install "${2:-}" ;;
+  uninstall) stop; rm -f "$file"; echo "Removed. The background connection is closed." ;;
+  status)
+    launchctl print "$domain/$label" 2>/dev/null | grep -E '^[[:space:]]*(state|pid|last exit code) =' || echo "Not installed."
+    [ ! -s "$log" ] || tail -5 "$log" ;;
+  *) fail "Usage: deploy/mac-tunnel install SSH-NAME | uninstall | status" ;;
+esac

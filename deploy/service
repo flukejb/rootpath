@@ -1,0 +1,63 @@
+#!/bin/bash
+# On the Linux laptop: run RootPath in the background and start it at boot.
+#   deploy/service install | uninstall | status
+set -euo pipefail
+root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+unit=rootpath.service
+file=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$unit
+port=${LAB_PORT:-4600}
+fail() { echo "$1" >&2; exit 1; }
+[ "$(id -u)" != 0 ] || fail "Run this as your normal user, not with sudo."
+export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+
+install() {
+  case $root in *[\ %\"\\]*) fail "Move the repo to a path without spaces or symbols first: $root" ;; esac
+  systemctl --user stop "$unit" 2>/dev/null || true
+  if ss -Htln "sport = :$port" | grep -q .; then
+    fail "Something already uses port $port. If ./run is open in a terminal, stop it with Ctrl+C and try again."
+  fi
+  mkdir -p "$(dirname "$file")"
+  cat > "$file" <<UNIT
+[Unit]
+Description=RootPath
+
+[Service]
+ExecStart=$root/run
+Environment=LAB_PORT=$port LAB_MEMORY=${LAB_MEMORY:-1g} PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+UNIT
+  systemctl --user daemon-reload
+  systemctl --user enable --quiet "$unit"
+  systemctl --user restart "$unit"
+  # Lets your services run when you aren't logged in, so it starts at boot.
+  [ -e "/var/lib/systemd/linger/$USER" ] || loginctl enable-linger "$USER" 2>/dev/null \
+    || sudo loginctl enable-linger "$USER" || fail "RootPath is running, but won't start at boot. Run: sudo loginctl enable-linger $USER"
+  for _ in $(seq 40); do
+    if curl -fs -o /dev/null "http://127.0.0.1:$port/"; then
+      echo "RootPath is running on port $port and will start at boot."
+      return
+    fi
+    sleep 0.25
+  done
+  journalctl --user -u "$unit" -n 15 --no-pager >&2 || true
+  fail "RootPath did not start. The log is above."
+}
+
+uninstall() {
+  systemctl --user disable --now "$unit" 2>/dev/null || true
+  rm -f "$file"
+  systemctl --user daemon-reload
+  echo "Removed. Your progress is kept, and ./run still works."
+}
+
+case ${1:-} in
+  install) install ;;
+  uninstall) uninstall ;;
+  status) systemctl --user status "$unit" --no-pager ;;
+  *) fail "Usage: deploy/service install | uninstall | status" ;;
+esac

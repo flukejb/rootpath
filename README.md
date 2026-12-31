@@ -19,7 +19,27 @@ ssh -L 4600:localhost:4600 YOUR-LAPTOP
 
 Open <http://localhost:4600> on the Mac. The first start builds the practice machine, which takes a few minutes and needs internet. After that it starts in seconds and works offline.
 
-Stop it with Ctrl+C. The practice machine keeps running. To stop that too: `podman stop rootpath`.
+## Open it from a bookmark
+
+This replaces the two terminal windows. Stop `./run` and any open tunnel first (Ctrl+C in each).
+
+On the laptop, in the repo folder. RootPath then runs in the background and starts at boot:
+
+```bash
+deploy/service install
+```
+
+On the Mac, in its copy of the repo, with the name you use after `ssh`. A login item then keeps the connection open, and reconnects after sleep:
+
+```bash
+deploy/mac-tunnel install YOUR-LAPTOP
+```
+
+Bookmark <http://localhost:4600>. To undo either one, run it with `uninstall`. To see what it is doing, use `status`. After a `git pull` on the laptop, run `deploy/service install` again to restart it.
+
+## Stopping
+
+Stop `./run` with Ctrl+C. The practice machine keeps running. To stop that too: `podman stop rootpath`.
 
 ## How it works
 
@@ -28,6 +48,7 @@ Stop it with Ctrl+C. The practice machine keeps running. To stop that too: `podm
 | `content/*.toml` | The course, one file per level |
 | `server/` | Python web server: page, progress, checks, terminal |
 | `lab/` | Builds the practice machine, an Ubuntu container with systemd |
+| `deploy/` | Background service for the laptop, background tunnel for the Mac |
 | `web/` | The page. Plain JavaScript, no build step |
 | `tests/exercises.py` | Plays every exercise with its model solution |
 

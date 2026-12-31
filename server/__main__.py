@@ -13,4 +13,5 @@ async def factory():
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 print(f"{config.APP_NAME}: http://localhost:{config.PORT}")
 # Loopback only, on purpose: anyone who can open this page gets a shell in the lab.
-web.run_app(factory(), host="127.0.0.1", port=config.PORT, print=None, access_log=None)
+web.run_app(factory(), host="127.0.0.1", port=config.PORT, print=None, access_log=None,
+            shutdown_timeout=2)
