@@ -37,6 +37,10 @@ deploy/mac-tunnel install YOUR-LAPTOP
 
 Bookmark <http://localhost:4600>. To undo either one, run it with `uninstall`. To see what it is doing, use `status`. After a `git pull` on the laptop, run `deploy/service install` again to restart it.
 
+## Run it on AWS
+
+[deploy/aws](deploy/aws/README.md) is a Terraform module that puts RootPath on a small private server behind CloudFront, with HTTPS and a login.
+
 ## Stopping
 
 Stop `./run` with Ctrl+C. The practice machine keeps running. To stop that too: `podman stop rootpath`.
@@ -48,7 +52,7 @@ Stop `./run` with Ctrl+C. The practice machine keeps running. To stop that too: 
 | `content/*.toml` | The course, one file per level |
 | `server/` | Python web server: page, progress, checks, terminal |
 | `lab/` | Builds the practice machine, an Ubuntu container with systemd |
-| `deploy/` | Background service for the laptop, background tunnel for the Mac |
+| `deploy/` | Background service for the laptop, background tunnel for the Mac, Terraform for AWS |
 | `web/` | The page. Plain JavaScript, no build step |
 | `tests/exercises.py` | Plays every exercise with its model solution |
 
@@ -60,7 +64,7 @@ Stop `./run` with Ctrl+C. The practice machine keeps running. To stop that too: 
 
 - The practice machine is a **rootless** Podman container. Root inside it is an ordinary user outside it. The app refuses to run as root.
 - It has no network connection. The network in the exercises is simulated inside it, so it can't reach your LAN, the laptop's services or k3s.
-- The web server listens on `127.0.0.1` only and has **no login**. Whoever can open the page gets a shell in the container. Add authentication before putting it on a domain or on the LAN.
+- The web server listens on `127.0.0.1` only and has **no login**. Whoever can open the page gets a shell in the container. Put a login in front before using it on a domain or on the LAN. `deploy/aws` does that in CloudFront.
 
 ## Settings
 
@@ -69,6 +73,7 @@ Stop `./run` with Ctrl+C. The practice machine keeps running. To stop that too: 
 | `LAB_PORT` | `4600` | Web port |
 | `LAB_MEMORY` | `1g` | Memory limit for the practice machine. `0` turns it off |
 | `LAB_DATA_DIR` | `~/.local/share/rootpath` | Where progress is kept |
+| `LAB_BEHIND_PROXY` | off | `1` accepts any host name over HTTPS. Only for use behind a proxy that has its own login, such as `deploy/aws` |
 | `APP_NAME` | `RootPath` | Name shown on the page |
 
 ## Add an exercise

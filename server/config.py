@@ -15,5 +15,7 @@ DATA_DIR = Path(
     os.environ.get("LAB_DATA_DIR")
     or Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "rootpath"
 )
+# Set to 1 only behind a proxy that adds HTTPS and a login, such as deploy/aws.
+BEHIND_PROXY = os.environ.get("LAB_BEHIND_PROXY") == "1"
 CONTAINER = os.environ.get("LAB_CONTAINER", "rootpath")
 IMAGE = "localhost/rootpath"

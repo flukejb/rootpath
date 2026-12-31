@@ -347,7 +347,7 @@ function lamp(kind, text, detail, action) {
 function connect() {
   clearTimeout(connect.timer);
   if (socket && socket.readyState <= WebSocket.OPEN) return;
-  const ws = new WebSocket(`ws://${location.host}/ws/term`);
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/term`);
   ws.binaryType = "arraybuffer";
   socket = ws;
   let firstMessage = true;

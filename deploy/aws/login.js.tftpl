@@ -1,0 +1,44 @@
+// Runs in CloudFront. Asks for the login once, then remembers the browser with a
+// cookie, because some browsers don't send the login again for the terminal socket.
+const crypto = require('crypto');
+const LOGIN_HASH = '${login_hash}';
+const SESSION_HASH = '${session_hash}';
+const COOKIE = '__Host-rootpath';
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function loggedIn(request) {
+  const header = request.headers.authorization;
+  return Boolean(header) && sha256(header.value) === LOGIN_HASH;
+}
+
+function handler(event) {
+  const request = event.request;
+
+  if (event.context.eventType === 'viewer-response') {
+    const response = event.response;
+    if (request.uri === '/' && loggedIn(request)) {
+      response.cookies = response.cookies || {};
+      response.cookies[COOKIE] = {
+        value: sha256('rootpath-session:' + request.headers.authorization.value),
+        attributes: 'Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000',
+      };
+    }
+    return response;
+  }
+
+  const cookie = request.cookies[COOKIE];
+  if ((cookie && sha256(cookie.value) === SESSION_HASH) || loggedIn(request)) {
+    return request;
+  }
+  return {
+    statusCode: 401,
+    statusDescription: 'Unauthorized',
+    headers: {
+      'www-authenticate': { value: 'Basic realm="RootPath", charset="UTF-8"' },
+      'cache-control': { value: 'no-store' },
+    },
+  };
+}
